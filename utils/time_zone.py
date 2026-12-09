@@ -1,27 +1,20 @@
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-import streamlit as st
 
 
-def get_user_timezone() -> ZoneInfo:
-    """Automatically detects the user's browser IANA timezone, defaulting to UTC."""
-    tz_name = str(st.session_state.get("user_tz") or "").strip()
-    if tz_name:
-        try:
-            return ZoneInfo(tz_name)
-        except Exception:
-            pass
+def get_user_timezone(tz_name: str = "Africa/Lagos") -> ZoneInfo:
     try:
-        ctx_tz = getattr(getattr(st, "context", None), "timezone", None)
-        if ctx_tz:
-            return ZoneInfo(str(ctx_tz))
+        return ZoneInfo(tz_name or "Africa/Lagos")
     except Exception:
-        pass
-    return ZoneInfo("UTC")
+        return ZoneInfo("UTC")
 
 
-def format_local_dt(ts_val, fmt: str = "%d/%m/%Y %H:%M", include_tz: bool = True) -> str:
-    """Converts a UTC datetime or ISO string into the user's local timezone."""
+def format_local_dt(
+    ts_val,
+    fmt: str = "%d/%m/%Y %H:%M",
+    include_tz: bool = True,
+    tz_name: str = "Africa/Lagos",
+) -> str:
     if not ts_val:
         return "N/A"
     try:
@@ -33,7 +26,7 @@ def format_local_dt(ts_val, fmt: str = "%d/%m/%Y %H:%M", include_tz: bool = True
             return str(ts_val)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        local_dt = dt.astimezone(get_user_timezone())
+        local_dt = dt.astimezone(get_user_timezone(tz_name))
         formatted = local_dt.strftime(fmt)
         if include_tz:
             tz_abbr = local_dt.tzname() or "UTC"
