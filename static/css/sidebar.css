@@ -11,11 +11,12 @@
   top: 0;
   left: 0;
   bottom: 0;
-  width: 285px;
-  max-width: 82vw;
+  width: 50vw;
+  max-width: 240px;
+  min-width: 205px;
   background: #0e1014;
   border-right: 1px solid #262626;
-  padding: 16px 20px 28px;
+  padding: 14px 16px 24px;
   z-index: 201;
   overflow-y: auto;
   transform: translateX(-100%);
@@ -38,7 +39,7 @@
 .sb-top {
   display: flex;
   justify-content: flex-end;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .sb-close {
@@ -48,15 +49,15 @@
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -2px;
-  padding: 4px 8px;
+  padding: 4px 6px;
   cursor: pointer;
 }
 
 .sb-title {
-  font-size: 1.25rem;
+  font-size: 1.2rem;
   font-weight: 700;
   color: var(--text);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -65,7 +66,7 @@
 .sb-mono {
   display: block;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13.5px;
+  font-size: 13px;
   color: #4ade80;
   word-break: break-all;
 }
@@ -75,21 +76,21 @@
 }
 
 .sb-field {
-  margin-top: 16px;
+  margin-top: 14px;
 }
 
 .sb-label {
   display: block;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 700;
   color: var(--text);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .sb-divider {
   border: 0;
   border-top: 1px solid #262626;
-  margin: 22px 0;
+  margin: 18px 0;
 }
 
 :root[data-theme="light"] .sb-divider {
@@ -99,41 +100,48 @@
 .sb-nav {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
+a.sb-btn,
+button.sb-btn,
 .sb-btn {
   width: 100%;
-  height: 44px;
-  background: #22242a;
-  color: #fafafa;
-  border: 1px solid #2e3139;
+  height: 42px;
+  background: #22242a !important;
+  color: #fafafa !important;
+  border: 1px solid #2e3139 !important;
   border-radius: 8px;
+  font-family: inherit;
   font-weight: 600;
-  font-size: 14.5px;
+  font-size: 13.5px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   text-decoration: none;
+  padding: 0 8px;
 }
 
+:root[data-theme="light"] a.sb-btn,
+:root[data-theme="light"] button.sb-btn,
 :root[data-theme="light"] .sb-btn {
-  background: #e5e7eb;
-  color: #111827;
-  border-color: #d1d5db;
+  background: #e5e7eb !important;
+  color: #111827 !important;
+  border-color: #d1d5db !important;
 }
 
+a.sb-logout,
 .sb-logout {
   width: 100%;
-  height: 44px;
-  background: #8B1A2B;
-  color: #ffffff;
+  height: 42px;
+  background: #8B1A2B !important;
+  color: #ffffff !important;
   border: none;
   border-radius: 8px;
   font-weight: 600;
-  font-size: 14.5px;
+  font-size: 14px;
   cursor: pointer;
   display: flex;
   align-items: center;
