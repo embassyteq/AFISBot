@@ -9,17 +9,20 @@
 {% if error %}
 <div class="alert-err">{{ error }}</div>
 {% endif %}
+{% if expiry_notice %}
+<div class="alert-warn">{{ expiry_notice }}</div>
+{% endif %}
 
 <div class="card">
   <form method="post" action="/login">
     <label class="muted">Username</label>
-    <input type="text" name="username" autocomplete="username" required />
+    <input type="text" name="username" data-strict="lower" autocomplete="username" required />
 
     <label class="muted">Password</label>
-    <input type="password" name="password" autocomplete="current-password" required />
+    <input type="password" name="password" data-strict="nospace" autocomplete="current-password" required />
 
     <p class="muted" style="margin-bottom: 12px;">
-      Forgot your email or password? Contact AFISBot Support below.
+      Forgot your email or password? Contact AFISBot Support using the section below.
     </p>
     <button type="submit" class="btn-primary">Sign In</button>
   </form>
@@ -27,13 +30,10 @@
 
 <div class="card" style="text-align: center;">
   <p class="muted" style="margin-bottom: 10px;">Don't have an active license yet?</p>
-  <a href="/payment" class="btn-primary" style="display: block; text-decoration: none;">
-    💎 Get AFISBot License [Crypto]
-  </a>
+  <a href="/payment" class="btn-primary">💎 Get AFISBot License [Crypto]</a>
 </div>
 
 <p class="muted" style="line-height: 1.45; margin-top: 8px;">
   ⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool for cTrader and does not constitute financial advice. Trading leveraged GBPUSD and XAUUSD carries high risk. Always test on Demo first.
 </p>
 {% endblock %}
-
