@@ -1,0 +1,2 @@
+web: streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+worker: python -u ctrader_worker.py
