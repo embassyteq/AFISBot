@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/" class="back-pill">← Back to Home</a>
+
+<p class="muted" style="text-align:center; margin-bottom:12px;">
+  Select a subscription plan, send USDT/USDC, and submit your TXID to receive your login via email.
+</p>
+
+{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
+{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+
+<div class="card">
+  <form method="get" action="/payment">
+    <label class="muted">Choose Subscription Plan</label>
+    <select name="plan" onchange="this.form.submit()">
+      {% for k, label in plan_options.items() %}
+      <option value="{{ k }}" {% if selected_plan == k %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+
+    <label class="muted">Select Stablecoin &amp; Network [USDT / USDC Only]</label>
+    <select name="network" onchange="this.form.submit()">
+      {% for net in networks %}
+      <option value="{{ net }}" {% if selected_network == net %}selected{% endif %}>{{ net }}</option>
+      {% endfor %}
+    </select>
+  </form>
+
+  {% if chosen_wallet %}
+  <div class="alert-ok" style="margin-top:6px;">Send Exactly <strong>${{ price_usd }}</strong> [{{ selected_network }}]</div>
+  <div class="card" style="padding:10px; margin-bottom:10px;">
+    <div class="muted">{{ selected_network }} Wallet Address</div>
+    <div class="row-between" style="margin-top:4px;">
+      <code style="font-size:12px; word-break:break-all;">{{ chosen_wallet }}</code>
+      <button type="button" class="icon-btn" style="width:auto; padding:0 10px;" onclick="copyText('{{ chosen_wallet }}', this)">📋 Copy</button>
+    </div>
+  </div>
+  {% if qr_b64 %}
+  <div style="text-align:center; margin:10px 0;">
+    <img src="data:image/png;base64,{{ qr_b64 }}" width="180" style="border-radius:10px; background:#fff; padding:6px; cursor:pointer;" onclick="openModal('qrModal')" />
+    <div class="muted" style="margin-top:4px;">Tap QR code to enlarge</div>
+  </div>
+  <div id="qrModal" class="modal-backdrop" onclick="closeModal('qrModal')">
+    <div class="modal-box" style="text-align:center;">
+      <img src="data:image/png;base64,{{ qr_b64 }}" style="width:100%; max-width:320px; border-radius:12px; background:#fff; padding:8px;" />
+      <p class="muted" style="margin-top:8px; word-break:break-all;">{{ selected_network }} — {{ chosen_wallet }}</p>
+    </div>
+  </div>
+  {% endif %}
+  {% else %}
+  <div class="alert-err">⚠️ Receiving wallet address not configured in Railway Variables.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <form method="post" action="/payment/submit">
+    <input type="hidden" name="plan" value="{{ selected_plan }}" />
+    <input type="hidden" name="network" value="{{ selected_network }}" />
+    <label class="muted">Your Username [letters &amp; numbers only]</label>
+    <input type="text" name="username" data-strict="lower" required />
+    <label class="muted">Your Email Address [for login delivery]</label>
+    <input type="email" name="email" data-strict="lower" required />
+    <label class="muted">Transaction Hash [TXID]</label>
+    <input type="text" name="txid" data-strict="lower" required />
+    <button type="submit" class="btn-primary">✅ Submit Payment for Activation</button>
+  </form>
+</div>
+{% endblock %}
