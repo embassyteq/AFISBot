@@ -10,6 +10,21 @@ from utils.sec_pay_sms import get_secret
 from utils.session_auth import verify_auth_cookie_token
 
 templates = Jinja2Templates(directory="templates")
+_orig_template_response = templates.TemplateResponse
+
+
+def _compat_template_response(*args, **kwargs):
+    if args and isinstance(args[0], str):
+        name = args[0]
+        context = args[1] if len(args) > 1 else kwargs.get("context", {})
+        request = context.get("request") if isinstance(context, dict) else None
+        if request is not None:
+            rest = args[2:]
+            return _orig_template_response(request, name, context, *rest, **kwargs)
+    return _orig_template_response(*args, **kwargs)
+
+
+templates.TemplateResponse = _compat_template_response
 cloud = AFISCloudSync(url=get_secret("SUPABASE_URL"), key=get_secret("SUPABASE_KEY"))
 
 PLANS = {
