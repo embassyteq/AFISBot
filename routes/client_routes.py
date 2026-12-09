@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from routes.shared import templates, cloud, get_current_user, get_home_win_rate, get_base_context
-from utils.time_zone import format_local_dt
+from utils.time_zone import format_local_dt, get_user_timezone
 from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
 from ai.setup_classifier import AFISShadowClassifier
 
@@ -65,7 +65,6 @@ async def dashboard_page(request: Request, all: str = "1", ok: str = "", warn: s
     })
     return templates.TemplateResponse("dashboard.html", ctx)
 
-
 @router.get("/expired", response_class=HTMLResponse)
 async def expired_page(request: Request):
     user = get_current_user(request)
@@ -76,6 +75,7 @@ async def expired_page(request: Request):
     ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
     ctx.update({"win_rate_label": get_home_win_rate(), "exp_str": exp_str, "license_status": lic_status})
     return templates.TemplateResponse("expired.html", ctx)
+
 
 @router.post("/dashboard/engine")
 async def toggle_engine(request: Request, bot_running: str = Form("1")):
@@ -170,6 +170,7 @@ async def run_scanner(request: Request):
     scan_rr = float(cfg.get("min_rr") or 2.0) if float(cfg.get("min_rr") or 0) >= 2.0 else 2.0
     scan_risk = float(cfg.get("risk_per_trade_pct") or 1.0) if float(cfg.get("risk_per_trade_pct") or 0) > 0 else 1.0
 
+    user_zi = get_user_timezone()
     ai_shadow = AFISShadowClassifier()
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
     pairs_out, qualified = [], []
@@ -191,7 +192,38 @@ async def run_scanner(request: Request):
         net = round(bal - 10000.0, 2)
         wr = round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1) if not t_df.empty else 0.0
 
-        pairs_out.append({"sym": sym, "price": f"{m5['close'].iloc[-1]:.{d}f}", "h4": ev["h4"], "h1": ev["h1"], "stage": ev["stage"], "ai_prob": ai_p, "bt_count": len(t_df), "bt_net": net, "bt_wr": wr})
+        bt_rows = []
+        if not t_df.empty:
+            df_fmt = t_df.copy()
+            if "entry_time" in df_fmt.columns:
+                et = pd.to_datetime(df_fmt["entry_time"], utc=True, errors="coerce")
+                df_fmt["entry_time"] = et.dt.tz_convert(user_zi).dt.strftime("%Y-%m-%d %H:%M %Z").fillna(df_fmt["entry_time"].astype(str))
+            for _, row in df_fmt.iterrows():
+                bt_rows.append({
+                    "entry_time": str(row.get("entry_time", "")),
+                    "direction": str(row.get("direction", "")),
+                    "entry": f"{float(row.get('entry', 0)):.{d}f}",
+                    "sl": f"{float(row.get('sl', 0)):.{d}f}",
+                    "tp": f"{float(row.get('tp', 0)):.{d}f}",
+                    "rr": str(row.get("rr", "")),
+                    "result": str(row.get("result", "")),
+                    "pnl": f"{float(row.get('pnl', 0)):+,.2f}",
+                    "is_win": float(row.get("pnl", 0)) > 0,
+                    "is_loss": float(row.get("pnl", 0)) < 0,
+                })
+
+        pairs_out.append({
+            "sym": sym,
+            "price": f"{m5['close'].iloc[-1]:.{d}f}",
+            "h4": ev["h4"],
+            "h1": ev["h1"],
+            "stage": ev["stage"],
+            "ai_prob": ai_p,
+            "bt_count": len(t_df),
+            "bt_net": f"{net:,.2f}",
+            "bt_wr": wr,
+            "bt_rows": bt_rows,
+        })
         if ev["signal"]:
             s = ev["signal"]
             qualified.append({"sym": sym, "direction": s["direction"], "rr": s["rr"], "ai_prob": ai_p, "entry": f"{s['entry']:.{d}f}", "sl": f"{s['sl']:.{d}f}", "tp": f"{s['tp']:.{d}f}"})
