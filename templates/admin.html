@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
+{% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
+{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+
+{% if copy_pw %}
+<div class="card">
+  <div class="muted">Generated Password for <strong>{{ copy_user }}</strong></div>
+  <div class="row-between" style="margin-top:6px;">
+    <code style="font-size:15px;">{{ copy_pw }}</code>
+    <button type="button" class="icon-btn" style="width:auto; padding:0 10px;" onclick="copyText('{{ copy_pw }}', this)">📋 Copy</button>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <strong style="display:block; margin-bottom:8px;">💳 Pending License Payments</strong>
+  {% if pending %}
+    {% for p in pending %}
+    <details style="border-top:1px solid var(--border); padding:8px 0;">
+      <summary style="cursor:pointer; font-size:13px; font-weight:600;">
+        {{ "🔄 RENEWAL" if p.payment_type == "RENEWAL" else "🆕 NEW" }} | {{ p.desired_username }} | ${{ p.amount_usd or 15 }}
+      </summary>
+      <div style="margin-top:8px; font-size:12px; line-height:1.5;">
+        <div><strong>Email:</strong> <code>{{ p.email or 'N/A' }}</code></div>
+        <div><strong>Network:</strong> {{ p.network }}</div>
+        <div><strong>TXID:</strong> <code style="word-break:break-all;">{{ p.txid }}</code></div>
+        <div class="grid-2" style="margin-top:8px;">
+          <button type="button" class="btn-primary" onclick="openPinModal('{{ 'approve_renewal' if p.payment_type == 'RENEWAL' else 'approve_new' }}', {'id': '{{ p.id }}'})">✅ Approve</button>
+          <button type="button" class="btn-secondary" onclick="openPinModal('decline_payment', {'id': '{{ p.id }}'})">❌ Decline</button>
+        </div>
+      </div>
+    </details>
+    {% endfor %}
+  {% else %}
+    <p class="muted">No pending payments.</p>
+  {% endif %}
+</div>
+
+<a href="/admin/users" class="btn-secondary" style="margin-bottom:12px;">👥 Licensed Users ({{ users|length }})</a>
+
+<div class="card">
+  <strong style="display:block; margin-bottom:8px;">➕ Create Licensed User</strong>
+  <label class="muted">Username [letters &amp; numbers only]</label>
+  <input type="text" id="cu_user" data-strict="lower" />
+  <label class="muted">User Email [Required]</label>
+  <input type="email" id="cu_email" data-strict="lower" />
+  <label class="muted">License Duration [Days]</label>
+  <input type="number" id="cu_days" min="1" max="3650" value="30" />
+  <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:10px;">
+    <input type="checkbox" id="cu_mail" checked style="width:auto; margin:0;" />
+    <span>Email login credentials to user</span>
+  </label>
+  <button type="button" class="btn-primary" onclick="openPinModal('create_user_manual', {username: cu_user.value, email: cu_email.value, days: cu_days.value, send_mail: cu_mail.checked})">➕ Create User Account</button>
+</div>
+
+<div class="card">
+  <strong style="display:block; margin-bottom:8px;">⏳ Adjust User License</strong>
+  <label class="muted">Client Username</label>
+  <select id="adj_user">
+    <option value="">Select user</option>
+    {% for u in users %}<option value="{{ u.username }}">{{ u.username }}</option>{% endfor %}
+  </select>
+  <div class="grid-2">
+    <select id="adj_mode">
+      <option value="add">Increase Days [+]</option>
+      <option value="sub">Reduce Days [-]</option>
+    </select>
+    <input type="number" id="adj_days" min="1" max="3650" value="30" />
+  </div>
+  <button type="button" class="btn-primary" onclick="if(adj_user.value) openPinModal('adjust_days', {username: adj_user.value, mode: adj_mode.value, days: adj_days.value})">⏳ Update License Days</button>
+</div>
+
+<div class="card">
+  <strong style="display:block; margin-bottom:8px;">🔑 Retrieve / Reset Client Password</strong>
+  <label class="muted">Client Username</label>
+  <select id="pw_user">
+    <option value="">Select user</option>
+    {% for u in users %}<option value="{{ u.username }}">{{ u.username }}</option>{% endfor %}
+  </select>
+  <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:8px;">
+    <input type="checkbox" id="pw_reset" style="width:auto; margin:0;" />
+    <span>Generate new password [uncheck to view existing]</span>
+  </label>
+  <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:10px;">
+    <input type="checkbox" id="pw_mail" checked style="width:auto; margin:0;" />
+    <span>Email password to user</span>
+  </label>
+  <button type="button" class="btn-primary" onclick="if(pw_user.value) openPinModal('retrieve_password', {username: pw_user.value, force_reset: pw_reset.checked, send_mail: pw_mail.checked})">🔑 Retrieve / Reset Password</button>
+</div>
+
+<div class="card">
+  <strong style="display:block; margin-bottom:8px;">🗑️ Delete Licensed User</strong>
+  <select id="del_user">
+    <option value="">Select user</option>
+    {% for u in users %}<option value="{{ u.username }}">{{ u.username }}</option>{% endfor %}
+  </select>
+  <button type="button" class="btn-primary" onclick="if(del_user.value) openPinModal('delete_user', {username: del_user.value})">🗑️ Delete Licensed User</button>
+</div>
+
+<a href="/admin/history" class="btn-secondary">📜 Action History</a>
+
+<div id="adminPinModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="row-between" style="margin-bottom:10px;">
+      <strong>🔐 Admin PIN Verification</strong>
+      <button type="button" class="icon-btn" onclick="closeModal('adminPinModal')">✕</button>
+    </div>
+    <form method="post" action="/admin/action">
+      <input type="hidden" id="pin_action_type" name="action_type" />
+      <input type="hidden" id="pin_payload" name="payload_json" />
+      <label class="muted">Enter Admin PIN</label>
+      <input type="password" name="admin_pin" data-strict="nospace" required />
+      <button type="submit" class="btn-primary">Confirm &amp; Execute</button>
+    </form>
+  </div>
+</div>
+<script>
+function openPinModal(action, payloadObj) {
+  document.getElementById("pin_action_type").value = action;
+  document.getElementById("pin_payload").value = JSON.stringify(payloadObj);
+  openModal("adminPinModal");
+}
+</script>
+{% endblock %}
