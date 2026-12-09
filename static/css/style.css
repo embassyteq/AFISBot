@@ -108,3 +108,43 @@
       color: var(--muted);
       font-size: 12px;
     }
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.badge-ok {
+  background: #0d3b24;
+  color: #6ee7b7;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badge-warn {
+  background: #3b260d;
+  color: #fcd34d;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.alert-ok {
+  background: #0d3b24;
+  color: #6ee7b7;
+  padding: 10px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.trade-item {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  font-size: 13px;
+}
