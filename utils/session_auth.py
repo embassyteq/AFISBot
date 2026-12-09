@@ -3,23 +3,12 @@ import time
 import hmac
 import hashlib
 import base64
-import streamlit as st
-import streamlit.components.v1 as components
-
-
-def _get_env_or_secret(key: str) -> str:
-    try:
-        if key in st.secrets:
-            return str(st.secrets[key])
-    except Exception:
-        pass
-    return os.environ.get(key, "")
 
 
 def _auth_secret() -> bytes:
     raw = (
-        _get_env_or_secret("SUPABASE_KEY")
-        or _get_env_or_secret("ADMIN_PASS")
+        os.environ.get("SUPABASE_KEY")
+        or os.environ.get("ADMIN_PASS")
         or "afisbot-secret"
     )
     return raw.encode("utf-8")
@@ -34,7 +23,7 @@ def make_auth_cookie_token(username: str, is_owner: bool, days: int = 30) -> str
     return base64.urlsafe_b64encode(raw_token).decode("utf-8")
 
 
-def verify_auth_cookie_token(token: str):
+def verify_auth_cookie_token(token: str) -> dict | None:
     if not token:
         return None
     try:
@@ -49,19 +38,3 @@ def verify_auth_cookie_token(token: str):
         return {"username": username, "is_owner": role == "1"}
     except Exception:
         return None
-
-
-def set_browser_auth_cookie(token: str, days: int = 30) -> None:
-    max_age = days * 86400 if token else 0
-    components.html(
-        f"""
-        <script>
-        (function() {{
-            const cookieStr = "afis_auth={token}; path=/; max-age={max_age}; SameSite=Lax; Secure";
-            document.cookie = cookieStr;
-            try {{ window.parent.document.cookie = cookieStr; }} catch (e) {{}}
-        }})();
-        </script>
-        """,
-        height=0,
-    )
