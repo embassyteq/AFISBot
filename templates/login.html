@@ -1,39 +1,35 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="card">
-  <div class="muted">Overall Win Rate</div>
-  <div style="font-size: 26px; font-weight: 700; margin: 4px 0;">{{ win_rate_label }}</div>
-  <div class="muted">📊 Live aggregated performance across all active AFISBot Admin &amp; Client terminals.</div>
+<div>
+  <div class="metric-label">Overall Win Rate</div>
+  <div class="metric-value">{{ win_rate or "Tracking..." }}</div>
+  <p class="muted">📊 Live aggregated performance across all active AFISBot Admin &amp; Client terminals.</p>
 </div>
+
+<hr class="divider" />
 
 {% if error %}
 <div class="alert-err">{{ error }}</div>
 {% endif %}
-{% if expiry_notice %}
-<div class="alert-warn">{{ expiry_notice }}</div>
+{% if msg %}
+<div class="alert-ok">{{ msg }}</div>
 {% endif %}
 
-<div class="card">
-  <form method="post" action="/login">
-    <label class="muted">Username</label>
-    <input type="text" name="username" data-strict="lower" autocomplete="username" required />
+<form method="post" action="/login">
+  <label class="field-label" for="username">Username</label>
+  <input type="text" id="username" name="username" placeholder="Enter your username" required autocomplete="username" />
 
-    <label class="muted">Password</label>
-    <input type="password" name="password" data-strict="nospace" autocomplete="current-password" required />
+  <label class="field-label" for="password">Password</label>
+  <div class="pw-wrap">
+    <input type="password" id="password" name="password" placeholder="Enter your password" required autocomplete="current-password" />
+    <button type="button" class="pw-eye" onclick="var p=document.getElementById('password');p.type=p.type==='password'?'text':'password';" aria-label="Show password">👁</button>
+  </div>
 
-    <p class="muted" style="margin-bottom: 12px;">
-      Forgot your email or password? Contact AFISBot Support using the section below.
-    </p>
-    <button type="submit" class="btn-primary">Sign In</button>
-  </form>
-</div>
+  <button type="submit" class="btn-primary">Sign In</button>
+</form>
 
-<div class="card" style="text-align: center;">
-  <p class="muted" style="margin-bottom: 10px;">Don't have an active license yet?</p>
-  <a href="/payment" class="btn-primary">💎 Get AFISBot License [Crypto]</a>
-</div>
+<hr class="divider" />
 
-<p class="muted" style="line-height: 1.45; margin-top: 8px;">
-  ⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool for cTrader and does not constitute financial advice. Trading leveraged GBPUSD and XAUUSD carries high risk. Always test on Demo first.
-</p>
+<p class="muted" style="margin-bottom: 10px;">Don't have an active license yet?</p>
+<a href="/payment" class="btn-secondary">💎 Get AFISBot License [Crypto]</a>
 {% endblock %}
