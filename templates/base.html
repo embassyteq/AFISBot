@@ -8,19 +8,17 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
-  {% block page_css %}
-  <link rel="stylesheet" href="/static/css/style.css" />
-  {% endblock %}
+  {% block page_css %}{% endblock %}
   <script src="/static/js/theme.js" defer></script>
   <script src="/static/js/app.js" defer></script>
 </head>
 <body>
   <div class="topbar">
     <div class="nav-left">
-      <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle theme">☀</button>
       {% if user %}
       <button type="button" class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
       {% endif %}
+      <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle theme">🔆</button>
     </div>
   </div>
 
@@ -62,7 +60,7 @@
         <a href="https://t.me" target="_blank" rel="noopener" class="btn-secondary">🤖 Open Bot</a>
         <a href="https://t.me" target="_blank" rel="noopener" class="btn-secondary">🆔 Get Chat ID</a>
       </div>
-      <form method="post" action="/telegram-id">
+      <form method="post" action="/dashboard/telegram">
         <label class="field-label" for="telegram_chat_id">Telegram Chat ID</label>
         <input type="text" id="telegram_chat_id" name="telegram_chat_id" value="{{ telegram_chat_id or '' }}" placeholder="e.g. 123456789" />
         <p class="muted" style="margin: -6px 0 12px;">Tap Open Bot → press Start, then Get Chat ID and paste it above.</p>
