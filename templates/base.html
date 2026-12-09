@@ -8,7 +8,9 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
+  {% block page_css %}
   <link rel="stylesheet" href="/static/css/style.css" />
+  {% endblock %}
   <script src="/static/js/theme.js" defer></script>
   <script src="/static/js/app.js" defer></script>
 </head>
@@ -76,16 +78,20 @@
     <details class="support-accordion">
       <summary>📩 Contact Support &amp; Help</summary>
       <div class="support-body">
+        <p>Need assistance with crypto payment verification, license activation, or MetaTrader 5 / cTrader setup?</p>
         <ul>
           {% if support_email %}
-          <li><strong>Email:</strong> <a href="mailto:{{ support_email }}">{{ support_email }}</a></li>
+          <li><strong>Official Support Email:</strong><br /><a href="mailto:{{ support_email }}">{{ support_email }}</a></li>
           {% endif %}
-          <li><strong>Response Time:</strong> Within 1–4 hours [Mon – Sat]</li>
+          <li><strong>Response Time:</strong> Within 1–4 hours [Monday – Saturday]</li>
+          <li><em>Note: Please include your <strong>Username</strong> or <strong>Transaction Hash [TXID]</strong> in your email for faster assistance.</em></li>
         </ul>
+        {% if whatsapp_url or telegram_url %}
         <div class="grid-2">
           {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="btn-secondary">💬 WhatsApp</a>{% endif %}
           {% if telegram_url %}<a href="{{ telegram_url }}" target="_blank" rel="noopener" class="btn-secondary">✈ Telegram</a>{% endif %}
         </div>
+        {% endif %}
       </div>
     </details>
   </main>
