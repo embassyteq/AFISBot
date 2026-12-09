@@ -1,0 +1,200 @@
+from datetime import datetime, timezone
+import pandas as pd
+import yfinance as yf
+from fastapi import APIRouter, Request, Form
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from routes.shared import templates, cloud, get_current_user, get_home_win_rate, get_base_context
+from utils.time_zone import format_local_dt
+from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
+from ai.setup_classifier import AFISShadowClassifier
+
+router = APIRouter()
+
+
+def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
+    uname = user["username"]
+    is_own = bool(user.get("is_owner", False))
+    rec = next(iter(cloud.client.table("afis_users").select("*").eq("username", uname).execute().data or []), {}) if cloud.client else {}
+    if is_own:
+        return rec, False, "Unlimited [Lifetime]", ""
+
+    exp_str = rec.get("expires_at") or ""
+    if exp_str:
+        exp_dt = datetime.fromisoformat(exp_str.replace("Z", "+00:00"))
+        secs = (exp_dt - datetime.now(timezone.utc)).total_seconds()
+        days = max(0, int((secs + 86399) // 86400))
+        if secs <= 0 or not rec.get("license_active", False):
+            return rec, True, "Expired [0 days remaining]", ""
+        unit = "day" if days == 1 else "days"
+        warn = f"⏳ License Expiration Notice: You have {days} {unit} left [{format_local_dt(exp_dt)}]." if days <= 11 else ""
+        return rec, False, f"Active [{days} {unit} remaining]", warn
+    if not rec.get("license_active", False):
+        return rec, True, "Expired [0 days remaining]", ""
+    return rec, False, "Active", ""
+
+
+@router.get("/dashboard", response_class=HTMLResponse)
+async def dashboard_page(request: Request, all: str = "1", ok: str = "", warn: str = "", scan_data: dict | None = None):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    profile, is_exp, lic_status, exp_warn = _get_profile_and_status(user)
+    if is_exp:
+        return RedirectResponse(url="/expired", status_code=303)
+
+    is_own = bool(user.get("is_owner", False))
+    show_all = is_own and (all == "1")
+    df = cloud.fetch_trades(limit=50 if show_all else 25, username=None if show_all else user["username"])
+    trades = df.to_dict(orient="records") if not df.empty else []
+
+    ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
+    ctx.update({
+        "win_rate_label": get_home_win_rate(),
+        "cfg": cloud.get_user_settings(user["username"]),
+        "profile": profile,
+        "license_status": lic_status,
+        "telegram_chat_id": profile.get("telegram_chat_id", ""),
+        "expiry_warning": exp_warn,
+        "db_connected": cloud.is_connected(),
+        "trades": trades,
+        "show_all": show_all,
+        "flash_ok": ok,
+        "flash_warn": warn,
+        "scan_data": scan_data,
+    })
+    return templates.TemplateResponse("dashboard.html", ctx)
+
+
+@router.get("/expired", response_class=HTMLResponse)
+async def expired_page(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    profile, _, lic_status, _ = _get_profile_and_status(user)
+    exp_str = format_local_dt(profile["expires_at"]) if profile.get("expires_at") else ""
+    ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
+    ctx.update({"win_rate_label": get_home_win_rate(), "exp_str": exp_str, "license_status": lic_status})
+    return templates.TemplateResponse("expired.html", ctx)
+
+@router.post("/dashboard/engine")
+async def toggle_engine(request: Request, bot_running: str = Form("1")):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    running = bot_running == "1"
+    is_own = bool(user.get("is_owner", False))
+    cfg = cloud.get_user_settings(user["username"])
+    cloud.update_user_settings(user["username"], {"bot_running": running}, is_owner=is_own)
+    if is_own:
+        cloud.update_control_state(running, cfg.get("risk_per_trade_pct", 0.0))
+    return RedirectResponse(url="/dashboard", status_code=303)
+
+
+@router.post("/dashboard/risk")
+async def save_risk(
+    request: Request,
+    risk_per_trade_pct: float = Form(0.0),
+    min_rr: float = Form(2.0),
+    max_daily_trades: int = Form(0),
+    max_open_trades: int = Form(0),
+    daily_loss_limit_pct: float = Form(0.0),
+):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    is_own = bool(user.get("is_owner", False))
+    cfg = cloud.get_user_settings(user["username"])
+    new_cfg = {
+        "bot_running": cfg.get("bot_running", True),
+        "risk_per_trade_pct": max(0.0, min(50.0, float(risk_per_trade_pct))),
+        "min_rr": max(0.0, min(5.0, float(min_rr))),
+        "max_daily_trades": max(0, min(5, int(max_daily_trades))),
+        "max_open_trades": max(0, min(5, int(max_open_trades))),
+        "daily_loss_limit_pct": max(0.0, min(100.0, float(daily_loss_limit_pct))),
+    }
+    cloud.update_user_settings(user["username"], new_cfg, is_owner=is_own)
+    if is_own:
+        cloud.update_control_state(new_cfg["bot_running"], new_cfg["risk_per_trade_pct"])
+    return RedirectResponse(url="/dashboard?ok=Settings+Updated", status_code=303)
+
+
+@router.post("/dashboard/broker")
+async def save_broker(
+    request: Request,
+    ctrader_client_id: str = Form(""),
+    ctrader_client_secret: str = Form(""),
+    ctrader_access_token: str = Form(""),
+    ctrader_account_id: str = Form(""),
+    ctrader_is_live: str = Form("0"),
+):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    acc_clean = ctrader_account_id.replace(" ", "").strip()
+    if acc_clean and not acc_clean.isdigit():
+        return RedirectResponse(url="/dashboard?warn=Account+ID+must+be+numeric", status_code=303)
+    cloud.update_user_settings(
+        user["username"],
+        {
+            "ctrader_client_id": ctrader_client_id.replace(" ", ""),
+            "ctrader_client_secret": ctrader_client_secret.replace(" ", ""),
+            "ctrader_access_token": ctrader_access_token.replace(" ", ""),
+            "ctrader_account_id": acc_clean,
+            "ctrader_is_live": ctrader_is_live == "1",
+        },
+        is_owner=bool(user.get("is_owner", False)),
+    )
+    return RedirectResponse(url="/dashboard?ok=cTrader+credentials+saved", status_code=303)
+
+
+@router.post("/dashboard/telegram")
+async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    cloud.update_user_settings(
+        user["username"],
+        {"telegram_chat_id": telegram_chat_id.replace(" ", "").strip()},
+        is_owner=bool(user.get("is_owner", False)),
+    )
+    return RedirectResponse(url="/dashboard?ok=Telegram+Chat+ID+saved", status_code=303)
+
+
+@router.post("/dashboard/scan", response_class=HTMLResponse)
+async def run_scanner(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    cfg = cloud.get_user_settings(user["username"])
+    scan_rr = float(cfg.get("min_rr") or 2.0) if float(cfg.get("min_rr") or 0) >= 2.0 else 2.0
+    scan_risk = float(cfg.get("risk_per_trade_pct") or 1.0) if float(cfg.get("risk_per_trade_pct") or 0) > 0 else 1.0
+
+    ai_shadow = AFISShadowClassifier()
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    pairs_out, qualified = [], []
+
+    for sym, (tick, d) in {"GBPUSD": ("GBPUSD=X", 5), "XAUUSD": ("GC=F", 2)}.items():
+        r5 = yf.download(tick, period="59d", interval="5m", auto_adjust=True, progress=False)
+        r1 = yf.download(tick, period="730d", interval="1h", auto_adjust=True, progress=False)
+        if isinstance(r5.columns, pd.MultiIndex):
+            r5.columns = r5.columns.get_level_values(0)
+        if isinstance(r1.columns, pd.MultiIndex):
+            r1.columns = r1.columns.get_level_values(0)
+        m5 = r5.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close"})[["open", "high", "low", "close"]].dropna()
+        h1 = r1.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close"})[["open", "high", "low", "close"]].dropna()
+        m15, h4 = m5.resample("15min").agg(agg).dropna(), h1.resample("4h").agg(agg).dropna()
+
+        ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr)
+        ai_p = ai_shadow.score_setup(m15, h1, h4, ev["signal"]["rr"] if ev["signal"] else scan_rr)["ai_win_prob"]
+        t_df, bal = run_mobile_backtest(m5, m15, h1, h4, scan_risk, scan_rr)
+        net = round(bal - 10000.0, 2)
+        wr = round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1) if not t_df.empty else 0.0
+
+        pairs_out.append({"sym": sym, "price": f"{m5['close'].iloc[-1]:.{d}f}", "h4": ev["h4"], "h1": ev["h1"], "stage": ev["stage"], "ai_prob": ai_p, "bt_count": len(t_df), "bt_net": net, "bt_wr": wr})
+        if ev["signal"]:
+            s = ev["signal"]
+            qualified.append({"sym": sym, "direction": s["direction"], "rr": s["rr"], "ai_prob": ai_p, "entry": f"{s['entry']:.{d}f}", "sl": f"{s['sl']:.{d}f}", "tp": f"{s['tp']:.{d}f}"})
+
+    best = max(qualified, key=lambda x: x["rr"]) if qualified else None
+    return await dashboard_page(request, scan_data={"best": best, "pairs": pairs_out})
