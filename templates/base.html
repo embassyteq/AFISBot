@@ -8,6 +8,9 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
+  {% if user %}
+  <link rel="stylesheet" href="/static/css/sidebar.css" />
+  {% endif %}
   {% block page_css %}{% endblock %}
   <script src="/static/js/theme.js" defer></script>
   <script src="/static/js/app.js" defer></script>
@@ -28,28 +31,54 @@
     <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
   </div>
 
-    {% if user %}
+  {% if user %}
+  {% set is_expired_lic = "Expired" in (license_status or "") %}
+  {% set display_email = (profile.email if profile and profile.email else (user.email if user.email else (support_email if user.is_owner else "Not set"))) %}
   <div class="drawer-backdrop" id="drawerBackdrop"></div>
   <aside class="drawer-panel" id="drawerPanel">
-    <div class="row-between" style="margin-bottom: 14px;">
-      <strong>👤 Profile</strong>
-      <button type="button" class="icon-btn" id="drawerClose">✕</button>
+    <div class="sb-top">
+      <button type="button" class="sb-close" id="drawerClose" aria-label="Close sidebar">«</button>
     </div>
-    <p class="muted" style="margin-bottom: 6px;">{% if user.is_owner %}👑 Admin{% else %}✨ Licensed User{% endif %}</p>
-    <p style="font-size: 13px; margin-bottom: 4px;"><strong>User:</strong> {{ user.username }}</p>
-    <p style="font-size: 13px; margin-bottom: 14px;"><strong>License:</strong> {{ license_status or "Active" }}</p>
-    <div style="display: flex; flex-direction: column; gap: 8px;">
-      <a href="/dashboard" class="btn-secondary">📈 Client Dashboard</a>
+
+    <div class="sb-title">👤 Profile</div>
+    <span class="sb-mono">{% if user.is_owner %}[👑 Admin]{% else %}[✨ Licensed User]{% endif %}</span>
+
+    <div class="sb-field">
+      <span class="sb-label">User</span>
+      <span class="sb-mono">{{ user.username }}</span>
+    </div>
+
+    <div class="sb-field">
+      <span class="sb-label">Email</span>
+      <span class="sb-mono">{{ display_email }}</span>
+    </div>
+
+    <div class="sb-field">
+      <span class="sb-label">License</span>
+      <span class="sb-mono">{{ license_status or "Active" }}</span>
+    </div>
+
+    <hr class="sb-divider" />
+
+    <div class="sb-nav">
       {% if user.is_owner %}
-      <a href="/admin" class="btn-secondary">👑 Admin Dashboard</a>
+      <a href="/dashboard" class="sb-btn">📈 Client Dashboard</a>
+      <button type="button" class="sb-btn" id="openTgBtn">📲 Telegram Alerts</button>
+      <a href="/admin" class="sb-btn">👑 Admin Dashboard</a>
+      {% elif is_expired_lic %}
+      <a href="/renew" class="sb-btn">🔄 Renew License</a>
       {% else %}
-      <a href="/renew" class="btn-secondary">🔄 Renew License</a>
+      <a href="/renew" class="sb-btn">🔄 Renew License</a>
+      <button type="button" class="sb-btn" id="openTgBtn">📲 Telegram Alerts</button>
       {% endif %}
-      <button type="button" class="btn-secondary" id="openTgBtn">📲 Telegram Alerts</button>
-      <a href="/logout" class="btn-secondary">🚪 Logout</a>
     </div>
+
+    <hr class="sb-divider" />
+
+    <a href="/logout" class="sb-logout">🚪 Logout</a>
   </aside>
 
+  {% if not is_expired_lic %}
   <div class="modal-backdrop" id="tgModal">
     <div class="modal-box">
       <div class="row-between" style="margin-bottom: 12px;">
@@ -68,6 +97,7 @@
       </form>
     </div>
   </div>
+  {% endif %}
   {% endif %}
 
   <main class="container">
@@ -95,3 +125,4 @@
   </main>
 </body>
 </html>
+
