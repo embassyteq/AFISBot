@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/dashboard" class="back-pill">← Back to Dashboard</a>
+
+<div class="alert-ok">Current License Expiration: <strong>{{ exp_display }}</strong></div>
+{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
+{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+
+<div class="card">
+  <form method="get" action="/renew">
+    <label class="muted">Choose Renewal Plan</label>
+    <select name="plan" onchange="this.form.submit()">
+      {% for k, label in plan_options.items() %}
+      <option value="{{ k }}" {% if selected_plan == k %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+
+    <label class="muted">Select Stablecoin &amp; Network [USDT / USDC Only]</label>
+    <select name="network" onchange="this.form.submit()">
+      {% for net in networks %}
+      <option value="{{ net }}" {% if selected_network == net %}selected{% endif %}>{{ net }}</option>
+      {% endfor %}
+    </select>
+  </form>
+
+  {% if chosen_wallet %}
+  <div class="alert-ok">Send Exactly <strong>${{ price_usd }}</strong> [{{ selected_network }}]</div>
+  <div class="card" style="padding:10px; margin-bottom:10px;">
+    <div class="muted">{{ selected_network }} Wallet Address</div>
+    <div class="row-between" style="margin-top:4px;">
+      <code style="font-size:12px; word-break:break-all;">{{ chosen_wallet }}</code>
+      <button type="button" class="icon-btn" style="width:auto; padding:0 10px;" onclick="copyText('{{ chosen_wallet }}', this)">📋 Copy</button>
+    </div>
+  </div>
+  {% if qr_b64 %}
+  <div style="text-align:center; margin:10px 0;">
+    <img src="data:image/png;base64,{{ qr_b64 }}" width="180" style="border-radius:10px; background:#fff; padding:6px; cursor:pointer;" onclick="openModal('qrModal')" />
+  </div>
+  <div id="qrModal" class="modal-backdrop" onclick="closeModal('qrModal')">
+    <div class="modal-box" style="text-align:center;">
+      <img src="data:image/png;base64,{{ qr_b64 }}" style="width:100%; max-width:320px; border-radius:12px; background:#fff; padding:8px;" />
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+
+<div class="card">
+  <form method="post" action="/renew/submit">
+    <input type="hidden" name="plan" value="{{ selected_plan }}" />
+    <input type="hidden" name="network" value="{{ selected_network }}" />
+    <label class="muted">Account Username [Locked]</label>
+    <input type="text" value="{{ user.username }}" disabled />
+    <label class="muted">Registered Email [Locked]</label>
+    <input type="text" value="{{ user_email or 'Not Set' }}" disabled />
+    <label class="muted">Transaction Hash [TXID]</label>
+    <input type="text" name="txid" data-strict="lower" required />
+    <button type="submit" class="btn-primary">🔄 Submit Renewal Payment</button>
+  </form>
+</div>
+{% endblock %}
