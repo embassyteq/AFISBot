@@ -1,0 +1,143 @@
+.drawer-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  z-index: 200;
+}
+
+.drawer-panel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 285px;
+  max-width: 82vw;
+  background: #0e1014;
+  border-right: 1px solid #262626;
+  padding: 16px 20px 28px;
+  z-index: 201;
+  overflow-y: auto;
+  transform: translateX(-100%);
+  transition: transform 0.24s ease;
+}
+
+:root[data-theme="light"] .drawer-panel {
+  background: #f8fafc;
+  border-right: 1px solid #e5e7eb;
+}
+
+.drawer-open .drawer-backdrop {
+  display: block;
+}
+
+.drawer-open .drawer-panel {
+  transform: translateX(0);
+}
+
+.sb-top {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+.sb-close {
+  background: transparent;
+  border: none;
+  color: #a1a1aa;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -2px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.sb-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sb-mono {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13.5px;
+  color: #4ade80;
+  word-break: break-all;
+}
+
+:root[data-theme="light"] .sb-mono {
+  color: #15803d;
+}
+
+.sb-field {
+  margin-top: 16px;
+}
+
+.sb-label {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.sb-divider {
+  border: 0;
+  border-top: 1px solid #262626;
+  margin: 22px 0;
+}
+
+:root[data-theme="light"] .sb-divider {
+  border-top-color: #e5e7eb;
+}
+
+.sb-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sb-btn {
+  width: 100%;
+  height: 44px;
+  background: #22242a;
+  color: #fafafa;
+  border: 1px solid #2e3139;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 14.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
+
+:root[data-theme="light"] .sb-btn {
+  background: #e5e7eb;
+  color: #111827;
+  border-color: #d1d5db;
+}
+
+.sb-logout {
+  width: 100%;
+  height: 44px;
+  background: #8B1A2B;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 14.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
