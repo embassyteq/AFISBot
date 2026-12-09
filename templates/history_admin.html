@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block content %}
+<a href="/admin" class="back-pill">← Back to Admin</a>
+
+{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
+{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+
+<input type="text" id="histSearch" placeholder="🔍 Search by username..." oninput="filterHist()" />
+
+<div class="card" style="padding:10px;">
+  <div class="row-between muted" style="font-weight:700; padding-bottom:6px; border-bottom:1px solid var(--border); font-size:11px;">
+    <span style="width:10%;">No</span>
+    <span style="width:32%;">Action</span>
+    <span style="width:22%;">User</span>
+    <span style="width:20%;">Date</span>
+    <span style="width:16%; text-align:right;">Open</span>
+  </div>
+  {% for r in records %}
+  <div class="row-between hist-row" data-user="{{ r.target_user }}" style="padding:8px 0; border-bottom:1px solid var(--border); font-size:11px;">
+    <span style="width:10%;">{{ loop.index }}</span>
+    <span style="width:32%; overflow:hidden; text-overflow:ellipsis;">{{ r.action_label }}</span>
+    <span style="width:22%; overflow:hidden; text-overflow:ellipsis;">{{ r.target_user }}</span>
+    <span style="width:20%;">{{ r.date_short }}</span>
+    <span style="width:16%; text-align:right;">
+      <button type="button" class="icon-btn" style="width:auto; padding:0 7px; font-size:11px;"
+        onclick="openHistModal('{{ r.id }}', '{{ loop.index }}', '{{ r.action_label }}', '{{ r.target_user }}', '{{ r.date_full }} {{ r.time_hms }}', '{{ r.details }}')">Info</button>
+    </span>
+  </div>
+  {% endfor %}
+</div>
+
+<button type="button" class="btn-primary" onclick="openBurnModal()">🔥 Burn Histories</button>
+
+<div id="histModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="row-between" style="margin-bottom:10px;">
+      <strong>📋 Entry Info</strong>
+      <button type="button" class="icon-btn" onclick="closeModal('histModal')">✕</button>
+    </div>
+    <p style="font-size:13px; margin-bottom:4px;"><strong>Entry:</strong> <code id="hm_no"></code></p>
+    <p style="font-size:13px; margin-bottom:4px;"><strong>Action:</strong> <code id="hm_act"></code></p>
+    <p style="font-size:13px; margin-bottom:4px;"><strong>User:</strong> <code id="hm_usr"></code></p>
+    <p style="font-size:13px; margin-bottom:4px;"><strong>Timestamp:</strong> <code id="hm_ts"></code></p>
+    <p style="font-size:12px; margin-bottom:10px; word-break:break-word;"><strong>Details:</strong> <span id="hm_det"></span></p>
+    <form method="post" action="/admin/action">
+      <input type="hidden" id="hm_action" name="action_type" value="delete_history_one" />
+      <input type="hidden" id="hm_payload" name="payload_json" />
+      <input type="password" name="admin_pin" placeholder="Enter Admin PIN" data-strict="nospace" required />
+      <button type="submit" id="hm_btn" class="btn-primary">🗑️ Delete This Record</button>
+    </form>
+  </div>
+</div>
+<script>
+function filterHist() {
+  const q = document.getElementById("histSearch").value.toLowerCase().trim();
+  document.querySelectorAll(".hist-row").forEach(el => { el.style.display = el.dataset.user.includes(q) ? "flex" : "none"; });
+}
+function openHistModal(id, no, act, usr, ts, det) {
+  document.getElementById("hm_no").textContent = "No " + no;
+  document.getElementById("hm_act").textContent = act;
+  document.getElementById("hm_usr").textContent = usr;
+  document.getElementById("hm_ts").textContent = ts;
+  document.getElementById("hm_det").textContent = det;
+  document.getElementById("hm_action").value = "delete_history_one";
+  document.getElementById("hm_payload").value = JSON.stringify({id: id});
+  document.getElementById("hm_btn").textContent = "🗑️ Delete This Record";
+  openModal("histModal");
+}
+function openBurnModal() {
+  document.getElementById("hm_no").textContent = "ALL RECORDS";
+  document.getElementById("hm_act").textContent = "Burn All Histories";
+  document.getElementById("hm_usr").textContent = "All Users";
+  document.getElementById("hm_ts").textContent = "Permanent";
+  document.getElementById("hm_det").textContent = "Deletes all admin history entries permanently.";
+  document.getElementById("hm_action").value = "burn_histories";
+  document.getElementById("hm_payload").value = "{}";
+  document.getElementById("hm_btn").textContent = "🔥 Confirm Burn All";
+  openModal("histModal");
+}
+</script>
+{% endblock %}
