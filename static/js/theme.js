@@ -7,7 +7,7 @@
     var btn = document.getElementById("themeBtn");
     if (!btn) return;
     var cur = root.getAttribute("data-theme") || "dark";
-    btn.textContent = cur === "dark" ? "☀" : "🌙";
+    btn.textContent = cur === "dark" ? "🔆" : "🌙";
   }
 
   document.addEventListener("DOMContentLoaded", function () {
