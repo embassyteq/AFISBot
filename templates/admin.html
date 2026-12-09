@@ -1,126 +1,194 @@
 {% extends "base.html" %}
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/admin.css" />
+{% endblock %}
 {% block content %}
-{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
-{% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
-{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+{% if flash_ok %}
+<div class="alert-ok">{{ flash_ok }}</div>
+{% endif %}
+{% if flash_warn %}
+<div class="alert-warn">{{ flash_warn }}</div>
+{% endif %}
+{% if flash_err %}
+<div class="alert-err">{{ flash_err }}</div>
+{% endif %}
 
 {% if copy_pw %}
-<div class="card">
-  <div class="muted">Generated Password for <strong>{{ copy_user }}</strong></div>
-  <div class="row-between" style="margin-top:6px;">
-    <code style="font-size:15px;">{{ copy_pw }}</code>
-    <button type="button" class="icon-btn" style="width:auto; padding:0 10px;" onclick="copyText('{{ copy_pw }}', this)">📋 Copy</button>
+<div class="copy-card">
+  <div>
+    <span class="muted" style="display: block;">Generated Password for <strong>{{ copy_user }}</strong></span>
+    <code style="font-size: 15px; color: #4ade80;">{{ copy_pw }}</code>
   </div>
+  <button type="button" class="copy-btn" onclick="navigator.clipboard.writeText('{{ copy_pw }}');this.textContent='✅ Copied';setTimeout(()=>this.textContent='📋 Copy',1800);">📋 Copy</button>
 </div>
 {% endif %}
 
-<div class="card">
-  <strong style="display:block; margin-bottom:8px;">💳 Pending License Payments</strong>
-  {% if pending %}
-    {% for p in pending %}
-    <details style="border-top:1px solid var(--border); padding:8px 0;">
-      <summary style="cursor:pointer; font-size:13px; font-weight:600;">
-        {{ "🔄 RENEWAL" if p.payment_type == "RENEWAL" else "🆕 NEW" }} | {{ p.desired_username }} | ${{ p.amount_usd or 15 }}
-      </summary>
-      <div style="margin-top:8px; font-size:12px; line-height:1.5;">
-        <div><strong>Email:</strong> <code>{{ p.email or 'N/A' }}</code></div>
-        <div><strong>Network:</strong> {{ p.network }}</div>
-        <div><strong>TXID:</strong> <code style="word-break:break-all;">{{ p.txid }}</code></div>
-        <div class="grid-2" style="margin-top:8px;">
-          <button type="button" class="btn-primary" onclick="openPinModal('{{ 'approve_renewal' if p.payment_type == 'RENEWAL' else 'approve_new' }}', {'id': '{{ p.id }}'})">✅ Approve</button>
-          <button type="button" class="btn-secondary" onclick="openPinModal('decline_payment', {'id': '{{ p.id }}'})">❌ Decline</button>
-        </div>
+<h2 class="sec-title">Pending License Payments</h2>
+{% if pending %}
+  {% for p in pending %}
+  <details class="pay-accordion">
+    <summary>{{ "🔄 RENEWAL" if p.payment_type == "RENEWAL" else "🆕 NEW LICENSE" }} | User: {{ p.desired_username }} | {{ p.network }}</summary>
+    <div class="pay-body">
+      <p><strong>Amount:</strong> ${{ p.amount_usd or 15 }} ({{ p.plan_months or 1 }} Month)</p>
+      <p><strong>Email:</strong> {{ p.email or "N/A" }}</p>
+      <p><strong>Network:</strong> {{ p.network }}</p>
+      <p style="margin-bottom: 12px;"><strong>TXID:</strong> {{ p.txid }}</p>
+      <div class="grid-2">
+        <button type="button" class="btn-primary" onclick="openPinModal('{{ 'approve_renewal' if p.payment_type == 'RENEWAL' else 'approve_new' }}', {id: '{{ p.id }}'})">✅ Approve</button>
+        <button type="button" class="btn-secondary" onclick="openPinModal('decline_payment', {id: '{{ p.id }}'})">❌ Decline</button>
       </div>
-    </details>
-    {% endfor %}
-  {% else %}
-    <p class="muted">No pending payments.</p>
-  {% endif %}
+    </div>
+  </details>
+  {% endfor %}
+{% else %}
+<div class="info-banner">No pending payments right now.</div>
+{% endif %}
+
+<hr class="divider" />
+
+<a href="/admin/users" class="btn-secondary">👥 Licensed Users</a>
+
+<hr class="divider" />
+
+<h2 class="sec-title">Create Licensed User</h2>
+<label class="field-label" for="createUser">Username [letters &amp; numbers only]</label>
+<input type="text" id="createUser" autocomplete="off" />
+
+<label class="field-label" for="createEmail">User Email [Required]</label>
+<input type="email" id="createEmail" autocomplete="off" />
+
+<label class="field-label" for="createDays">License Duration [Days]</label>
+<div class="stepper-wrap">
+  <input type="number" id="createDays" value="30" min="1" />
+  <button type="button" class="step-btn" onclick="stepNum('createDays', -1)">−</button>
+  <button type="button" class="step-btn" onclick="stepNum('createDays', 1)">+</button>
 </div>
 
-<a href="/admin/users" class="btn-secondary" style="margin-bottom:12px;">👥 Licensed Users ({{ users|length }})</a>
+<label class="check-row">
+  <input type="checkbox" id="createSendMail" checked />
+  <span>Email login credentials to user</span>
+</label>
 
-<div class="card">
-  <strong style="display:block; margin-bottom:8px;">➕ Create Licensed User</strong>
-  <label class="muted">Username [letters &amp; numbers only]</label>
-  <input type="text" id="cu_user" data-strict="lower" />
-  <label class="muted">User Email [Required]</label>
-  <input type="email" id="cu_email" data-strict="lower" />
-  <label class="muted">License Duration [Days]</label>
-  <input type="number" id="cu_days" min="1" max="3650" value="30" />
-  <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:10px;">
-    <input type="checkbox" id="cu_mail" checked style="width:auto; margin:0;" />
-    <span>Email login credentials to user</span>
-  </label>
-  <button type="button" class="btn-primary" onclick="openPinModal('create_user_manual', {username: cu_user.value, email: cu_email.value, days: cu_days.value, send_mail: cu_mail.checked})">➕ Create User Account</button>
+<button type="button" class="btn-primary" onclick="submitCreateUser()">➕ Create User Account</button>
+
+<hr class="divider" />
+
+<h2 class="sec-title">Adjust User License</h2>
+<label class="field-label" for="adjUser">Client Username</label>
+<select id="adjUser">
+  <option value="">Select user</option>
+  {% for u in users %}
+  <option value="{{ u.username }}">{{ u.username }}</option>
+  {% endfor %}
+</select>
+
+<label class="field-label" for="adjMode">Action</label>
+<select id="adjMode">
+  <option value="add">Increase Days [+]</option>
+  <option value="sub">Reduce Days [-]</option>
+</select>
+
+<label class="field-label" for="adjDays">Days</label>
+<div class="stepper-wrap">
+  <input type="number" id="adjDays" value="30" min="1" />
+  <button type="button" class="step-btn" onclick="stepNum('adjDays', -1)">−</button>
+  <button type="button" class="step-btn" onclick="stepNum('adjDays', 1)">+</button>
 </div>
 
-<div class="card">
-  <strong style="display:block; margin-bottom:8px;">⏳ Adjust User License</strong>
-  <label class="muted">Client Username</label>
-  <select id="adj_user">
-    <option value="">Select user</option>
-    {% for u in users %}<option value="{{ u.username }}">{{ u.username }}</option>{% endfor %}
-  </select>
-  <div class="grid-2">
-    <select id="adj_mode">
-      <option value="add">Increase Days [+]</option>
-      <option value="sub">Reduce Days [-]</option>
-    </select>
-    <input type="number" id="adj_days" min="1" max="3650" value="30" />
-  </div>
-  <button type="button" class="btn-primary" onclick="if(adj_user.value) openPinModal('adjust_days', {username: adj_user.value, mode: adj_mode.value, days: adj_days.value})">⏳ Update License Days</button>
-</div>
+<button type="button" class="btn-primary" onclick="submitAdjustDays()">⏳ Update License Days</button>
 
-<div class="card">
-  <strong style="display:block; margin-bottom:8px;">🔑 Retrieve / Reset Client Password</strong>
-  <label class="muted">Client Username</label>
-  <select id="pw_user">
-    <option value="">Select user</option>
-    {% for u in users %}<option value="{{ u.username }}">{{ u.username }}</option>{% endfor %}
-  </select>
-  <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:8px;">
-    <input type="checkbox" id="pw_reset" style="width:auto; margin:0;" />
-    <span>Generate new password [uncheck to view existing]</span>
-  </label>
-  <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:10px;">
-    <input type="checkbox" id="pw_mail" checked style="width:auto; margin:0;" />
-    <span>Email password to user</span>
-  </label>
-  <button type="button" class="btn-primary" onclick="if(pw_user.value) openPinModal('retrieve_password', {username: pw_user.value, force_reset: pw_reset.checked, send_mail: pw_mail.checked})">🔑 Retrieve / Reset Password</button>
-</div>
+<hr class="divider" />
 
-<div class="card">
-  <strong style="display:block; margin-bottom:8px;">🗑️ Delete Licensed User</strong>
-  <select id="del_user">
-    <option value="">Select user</option>
-    {% for u in users %}<option value="{{ u.username }}">{{ u.username }}</option>{% endfor %}
-  </select>
-  <button type="button" class="btn-primary" onclick="if(del_user.value) openPinModal('delete_user', {username: del_user.value})">🗑️ Delete Licensed User</button>
-</div>
+<h2 class="sec-title">Retrieve / Reset Client Password</h2>
+<label class="field-label" for="pwUser">Client Username</label>
+<select id="pwUser">
+  <option value="">Select user</option>
+  {% for u in users %}
+  <option value="{{ u.username }}">{{ u.username }}</option>
+  {% endfor %}
+</select>
 
-<a href="/admin/history" class="btn-secondary">📜 Action History</a>
+<label class="check-row">
+  <input type="checkbox" id="pwForceReset" />
+  <span>Generate a new password [uncheck to view existing password without changing it]</span>
+</label>
 
-<div id="adminPinModal" class="modal-backdrop">
+<label class="check-row">
+  <input type="checkbox" id="pwSendMail" />
+  <span>Also email this password to the user</span>
+</label>
+
+<button type="button" class="btn-primary" onclick="submitRetrievePw()">🔑 Retrieve / Reset Password</button>
+
+<hr class="divider" />
+
+<h2 class="sec-title">Delete Licensed User</h2>
+<label class="field-label" for="delUser">Client Username</label>
+<select id="delUser">
+  <option value="">Select user</option>
+  {% for u in users %}
+  <option value="{{ u.username }}">{{ u.username }}</option>
+  {% endfor %}
+</select>
+
+<button type="button" class="btn-primary" onclick="submitDeleteUser()">🗑 Delete Licensed User</button>
+
+<hr class="divider" />
+
+<a href="/admin/history" class="btn-secondary">📜 History</a>
+
+<hr class="divider" />
+
+<div class="modal-backdrop" id="pinModal">
   <div class="modal-box">
-    <div class="row-between" style="margin-bottom:10px;">
+    <div class="row-between" style="margin-bottom: 12px;">
       <strong>🔐 Admin PIN Verification</strong>
-      <button type="button" class="icon-btn" onclick="closeModal('adminPinModal')">✕</button>
+      <button type="button" class="icon-btn" onclick="document.getElementById('pinModal').classList.remove('open')">✕</button>
     </div>
     <form method="post" action="/admin/action">
-      <input type="hidden" id="pin_action_type" name="action_type" />
-      <input type="hidden" id="pin_payload" name="payload_json" />
-      <label class="muted">Enter Admin PIN</label>
-      <input type="password" name="admin_pin" data-strict="nospace" required />
+      <input type="hidden" name="action_type" id="pinActionType" />
+      <input type="hidden" name="payload_json" id="pinPayloadJson" />
+      <label class="field-label" for="adminPinInput">Enter Admin PIN</label>
+      <input type="password" name="admin_pin" id="adminPinInput" required autocomplete="off" />
       <button type="submit" class="btn-primary">Confirm &amp; Execute</button>
     </form>
   </div>
 </div>
+
 <script>
-function openPinModal(action, payloadObj) {
-  document.getElementById("pin_action_type").value = action;
-  document.getElementById("pin_payload").value = JSON.stringify(payloadObj);
-  openModal("adminPinModal");
+function stepNum(id, d) {
+  var el = document.getElementById(id);
+  el.value = Math.max(1, (parseInt(el.value || "30", 10) || 30) + d);
+}
+function openPinModal(act, obj) {
+  document.getElementById("pinActionType").value = act;
+  document.getElementById("pinPayloadJson").value = JSON.stringify(obj);
+  document.getElementById("adminPinInput").value = "";
+  document.getElementById("pinModal").classList.add("open");
+}
+function submitCreateUser() {
+  var u = document.getElementById("createUser").value.trim();
+  var e = document.getElementById("createEmail").value.trim();
+  var d = parseInt(document.getElementById("createDays").value || "30", 10);
+  if (!u || !e) { alert("Username and Email are required."); return; }
+  openPinModal("create_user_manual", {username: u, email: e, days: d, send_mail: document.getElementById("createSendMail").checked});
+}
+function submitAdjustDays() {
+  var u = document.getElementById("adjUser").value;
+  var m = document.getElementById("adjMode").value;
+  var d = parseInt(document.getElementById("adjDays").value || "30", 10);
+  if (!u) { alert("Please select a user."); return; }
+  openPinModal("adjust_days", {username: u, mode: m, days: d});
+}
+function submitRetrievePw() {
+  var u = document.getElementById("pwUser").value;
+  if (!u) { alert("Please select a user."); return; }
+  openPinModal("retrieve_password", {username: u, force_reset: document.getElementById("pwForceReset").checked, send_mail: document.getElementById("pwSendMail").checked});
+}
+function submitDeleteUser() {
+  var u = document.getElementById("delUser").value;
+  if (!u) { alert("Please select a user."); return; }
+  openPinModal("delete_user", {username: u});
 }
 </script>
 {% endblock %}
