@@ -5,6 +5,8 @@
   --muted: #9ca3af;
   --border: #262626;
   --accent: #8B1A2B;
+  --btn-border: #3f3f46;
+  --btn-text: #a1a1aa;
 }
 
 :root[data-theme="light"] {
@@ -14,6 +16,8 @@
   --muted: #6b7280;
   --border: #e5e7eb;
   --accent: #8B1A2B;
+  --btn-border: #d1d5db;
+  --btn-text: #374151;
 }
 
 * {
@@ -34,10 +38,10 @@ body {
 }
 
 .topbar {
-  position: absolute;
+  position: fixed;
   top: 12px;
-  left: 18px;
-  z-index: 50;
+  left: max(18px, calc(50vw - 222px));
+  z-index: 100;
 }
 
 .nav-left {
@@ -47,9 +51,9 @@ body {
 }
 
 .icon-btn {
-  background: transparent;
-  border: 1px solid #3f3f46;
-  color: #a1a1aa;
+  background: var(--bg);
+  border: 1px solid var(--btn-border);
+  color: var(--btn-text);
   width: 34px;
   height: 34px;
   border-radius: 8px;
@@ -148,13 +152,15 @@ input:focus {
 
 .pw-eye {
   position: absolute;
-  right: 10px;
+  right: 12px;
   top: 50%;
   transform: translateY(-50%);
   background: transparent;
   border: none;
   color: var(--muted);
-  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 
