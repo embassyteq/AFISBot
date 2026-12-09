@@ -3,68 +3,67 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
   <title>{{ title or "AFISBot" }}</title>
-  <meta name="apple-mobile-web-app-title" content="AFISBot" />
-  <meta name="theme-color" content="#8B1A2B" />
-  <link rel="icon" type="image/png" href="/favicon.ico" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/assets/afisbot.png" />
+  <link rel="apple-touch-icon" href="/assets/afisbot.png" />
   <link rel="stylesheet" href="/static/css/style.css" />
+  <script src="/static/js/theme.js" defer></script>
+  <script src="/static/js/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
+  <div class="topbar">
     <div class="nav-left">
+      <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle theme">☀</button>
       {% if user %}
-      <button class="icon-btn" type="button" onclick="toggleDrawer(true)" aria-label="Menu">☰</button>
+      <button type="button" class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
       {% endif %}
-      <button id="themeBtn" class="icon-btn" type="button" onclick="toggleTheme()">☀️</button>
     </div>
-    <span class="muted">24/5 Cloud Engine</span>
-  </header>
+  </div>
 
   <div class="brand-header">
     <img src="/assets/afisbot.png" alt="AFISBot" />
     <h1>{{ header_title or "AFISBot" }}</h1>
-    <div class="muted">24/5 Cloud Execution for GBPUSD &amp; XAUUSD</div>
+    <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
   </div>
 
     {% if user %}
-  <div class="drawer-backdrop" onclick="toggleDrawer(false)"></div>
-  <aside class="drawer-panel">
-    <div class="row-between" style="margin-bottom: 12px;">
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer-panel" id="drawerPanel">
+    <div class="row-between" style="margin-bottom: 14px;">
       <strong>👤 Profile</strong>
-      <button class="icon-btn" type="button" onclick="toggleDrawer(false)">✕</button>
+      <button type="button" class="icon-btn" id="drawerClose">✕</button>
     </div>
-    <p class="muted">{% if user.is_owner %}👑 Admin{% else %}✨ Licensed User{% endif %}</p>
-    <p style="margin: 6px 0;"><strong>User:</strong> <code>{{ user.username }}</code></p>
-    <p style="margin: 6px 0;"><strong>License:</strong> <code>{{ license_status or "Active" }}</code></p>
-    <hr style="border:none; border-top:1px solid var(--border); margin: 12px 0;" />
-
-    {% if user.is_owner %}
-      <a href="/dashboard" class="btn-secondary" style="margin-bottom:8px;">📈 Client Dashboard</a>
-      <a href="/admin" class="btn-secondary" style="margin-bottom:8px;">👑 Admin Dashboard</a>
-    {% else %}
-      <a href="/dashboard" class="btn-secondary" style="margin-bottom:8px;">📈 Client Dashboard</a>
-      <a href="/renew" class="btn-secondary" style="margin-bottom:8px;">🔄 Renew License</a>
-    {% endif %}
-    <button type="button" class="btn-secondary" style="margin-bottom:12px;" onclick="toggleDrawer(false); openModal('tgModal');">📲 Telegram Alerts</button>
-    <a href="/logout" class="btn-primary">🚪 Logout</a>
+    <p class="muted" style="margin-bottom: 6px;">{% if user.is_owner %}👑 Admin{% else %}✨ Licensed User{% endif %}</p>
+    <p style="font-size: 13px; margin-bottom: 4px;"><strong>User:</strong> {{ user.username }}</p>
+    <p style="font-size: 13px; margin-bottom: 14px;"><strong>License:</strong> {{ license_status or "Active" }}</p>
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+      <a href="/dashboard" class="btn-secondary">📈 Client Dashboard</a>
+      {% if user.is_owner %}
+      <a href="/admin" class="btn-secondary">👑 Admin Dashboard</a>
+      {% else %}
+      <a href="/renew" class="btn-secondary">🔄 Renew License</a>
+      {% endif %}
+      <button type="button" class="btn-secondary" id="openTgBtn">📲 Telegram Alerts</button>
+      <a href="/logout" class="btn-secondary">🚪 Logout</a>
+    </div>
   </aside>
 
-  <div id="tgModal" class="modal-backdrop">
+  <div class="modal-backdrop" id="tgModal">
     <div class="modal-box">
-      <div class="row-between" style="margin-bottom:10px;">
+      <div class="row-between" style="margin-bottom: 12px;">
         <strong>📲 Telegram Signal Alerts</strong>
-        <button class="icon-btn" type="button" onclick="closeModal('tgModal')">✕</button>
+        <button type="button" class="icon-btn" id="closeTgBtn">✕</button>
       </div>
-      <div class="grid-2" style="margin-bottom:10px;">
-        <a href="https://t.me" target="_blank" class="btn-secondary">🤖 Open Bot</a>
-        <a href="https://t.me" target="_blank" class="btn-secondary">🆔 Get Chat ID</a>
+      <div class="grid-2" style="margin-bottom: 12px;">
+        <a href="https://t.me" target="_blank" rel="noopener" class="btn-secondary">🤖 Open Bot</a>
+        <a href="https://t.me" target="_blank" rel="noopener" class="btn-secondary">🆔 Get Chat ID</a>
       </div>
-      <form method="post" action="/dashboard/telegram">
-        <label class="muted">Telegram Chat ID</label>
-        <input type="text" name="telegram_chat_id" value="{{ telegram_chat_id or '' }}" data-strict="nospace" placeholder="e.g. 123456789" />
-        <p class="muted" style="margin-bottom:10px;">Tap Open Bot → press Start, then Get Chat ID and paste it above.</p>
+      <form method="post" action="/telegram-id">
+        <label class="field-label" for="telegram_chat_id">Telegram Chat ID</label>
+        <input type="text" id="telegram_chat_id" name="telegram_chat_id" value="{{ telegram_chat_id or '' }}" placeholder="e.g. 123456789" />
+        <p class="muted" style="margin: -6px 0 12px;">Tap Open Bot → press Start, then Get Chat ID and paste it above.</p>
         <button type="submit" class="btn-primary">💾 Save Telegram ID</button>
       </form>
     </div>
@@ -74,22 +73,21 @@
   <main class="container">
     {% block content %}{% endblock %}
 
-    <div class="card" style="margin-top: 16px;">
-      <details>
-        <summary style="cursor:pointer; font-weight:600; font-size:14px;">📩 Contact Support &amp; Help</summary>
-        <div style="margin-top:10px; font-size:13px; line-height:1.5;">
-          {% if support_email %}<p>• <strong>Email:</strong> <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>{% endif %}
-          <p>• <strong>Response Time:</strong> Within 1–4 hours [Mon – Sat]</p>
-          <div class="grid-2" style="margin-top:10px;">
-            {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" class="btn-secondary">💬 WhatsApp</a>{% endif %}
-            {% if telegram_url %}<a href="{{ telegram_url }}" target="_blank" class="btn-secondary">✈️ Telegram</a>{% endif %}
-          </div>
+    <details class="support-accordion">
+      <summary>📩 Contact Support &amp; Help</summary>
+      <div class="support-body">
+        <ul>
+          {% if support_email %}
+          <li><strong>Email:</strong> <a href="mailto:{{ support_email }}">{{ support_email }}</a></li>
+          {% endif %}
+          <li><strong>Response Time:</strong> Within 1–4 hours [Mon – Sat]</li>
+        </ul>
+        <div class="grid-2">
+          {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="btn-secondary">💬 WhatsApp</a>{% endif %}
+          {% if telegram_url %}<a href="{{ telegram_url }}" target="_blank" rel="noopener" class="btn-secondary">✈ Telegram</a>{% endif %}
         </div>
-      </details>
-    </div>
+      </div>
+    </details>
   </main>
-
-  <script src="/static/js/theme.js"></script>
-  <script src="/static/js/app.js"></script>
 </body>
 </html>
