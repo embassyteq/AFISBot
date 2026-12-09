@@ -1,61 +1,89 @@
 {% extends "base.html" %}
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/renew.css" />
+{% endblock %}
 {% block content %}
 <a href="/dashboard" class="back-pill">← Back to Dashboard</a>
 
-<div class="alert-ok">Current License Expiration: <strong>{{ exp_display }}</strong></div>
-{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
-{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+<p class="intro-copy">Extend your AFISBot subscription. Your email and username are locked to your account.</p>
 
-<div class="card">
-  <form method="get" action="/renew">
-    <label class="muted">Choose Renewal Plan</label>
-    <select name="plan" onchange="this.form.submit()">
-      {% for k, label in plan_options.items() %}
-      <option value="{{ k }}" {% if selected_plan == k %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
-    </select>
-
-    <label class="muted">Select Stablecoin &amp; Network [USDT / USDC Only]</label>
-    <select name="network" onchange="this.form.submit()">
-      {% for net in networks %}
-      <option value="{{ net }}" {% if selected_network == net %}selected{% endif %}>{{ net }}</option>
-      {% endfor %}
-    </select>
-  </form>
-
-  {% if chosen_wallet %}
-  <div class="alert-ok">Send Exactly <strong>${{ price_usd }}</strong> [{{ selected_network }}]</div>
-  <div class="card" style="padding:10px; margin-bottom:10px;">
-    <div class="muted">{{ selected_network }} Wallet Address</div>
-    <div class="row-between" style="margin-top:4px;">
-      <code style="font-size:12px; word-break:break-all;">{{ chosen_wallet }}</code>
-      <button type="button" class="icon-btn" style="width:auto; padding:0 10px;" onclick="copyText('{{ chosen_wallet }}', this)">📋 Copy</button>
-    </div>
-  </div>
-  {% if qr_b64 %}
-  <div style="text-align:center; margin:10px 0;">
-    <img src="data:image/png;base64,{{ qr_b64 }}" width="180" style="border-radius:10px; background:#fff; padding:6px; cursor:pointer;" onclick="openModal('qrModal')" />
-  </div>
-  <div id="qrModal" class="modal-backdrop" onclick="closeModal('qrModal')">
-    <div class="modal-box" style="text-align:center;">
-      <img src="data:image/png;base64,{{ qr_b64 }}" style="width:100%; max-width:320px; border-radius:12px; background:#fff; padding:8px;" />
-    </div>
-  </div>
-  {% endif %}
-  {% endif %}
+<div class="info-banner">
+  <strong>Current License Expiration:</strong> <code>{{ exp_display }}</code>
 </div>
 
-<div class="card">
-  <form method="post" action="/renew/submit">
+{% if flash_ok %}
+<div class="alert-ok">{{ flash_ok }}</div>
+{% endif %}
+{% if flash_err %}
+<div class="alert-err">{{ flash_err }}</div>
+{% endif %}
+
+<form method="get" action="/renew" id="renewPlanForm">
+  <label class="field-label" for="planSelect">Choose Renewal Plan</label>
+  <select id="planSelect" name="plan" onchange="this.form.submit()">
+    {% for k, label in plan_options.items() %}
+    <option value="{{ k }}" {% if k == selected_plan %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+
+  <label class="field-label" for="netSelect">Select Stablecoin &amp; Network [USDT / USDC Only]</label>
+  <select id="netSelect" name="network" onchange="this.form.submit()">
+    {% for net in networks %}
+    <option value="{{ net }}" {% if net == selected_network %}selected{% endif %}>{{ net }}</option>
+    {% endfor %}
+  </select>
+</form>
+
+{% if chosen_wallet %}
+<div class="info-banner">
+  <strong>Send Exactly <code>${{ price_usd }}</code> [<code>{{ selected_network }}</code>]</strong> — Tap the copy button below:
+</div>
+
+<div class="copy-card">
+  <div class="copy-meta">
+    <span class="copy-title">{{ selected_network }} Wallet Address</span>
+    <span class="copy-addr">{{ chosen_wallet }}</span>
+  </div>
+  <button type="button" class="copy-btn" onclick="navigator.clipboard.writeText('{{ chosen_wallet }}');this.textContent='✅ Copied';setTimeout(()=>this.textContent='📋 Copy',1800);">📋 Copy</button>
+</div>
+
+{% if qr_b64 %}
+<div class="qr-wrap">
+  <img src="data:image/png;base64,{{ qr_b64 }}" alt="Wallet QR Code" class="qr-img" />
+  <span class="qr-caption">Scan or tap below to enlarge {{ selected_network }} QR</span>
+</div>
+
+<details class="qr-accordion">
+  <summary>🔍 Tap to Enlarge QR Code</summary>
+  <div class="qr-large-box">
+    <img src="data:image/png;base64,{{ qr_b64 }}" alt="Enlarged Wallet QR Code" class="qr-large-img" />
+    <span class="qr-caption" style="word-break: break-all;">{{ selected_network }} — {{ chosen_wallet }}</span>
+  </div>
+</details>
+{% endif %}
+{% else %}
+<div class="alert-err">⚠️ Receiving wallet address is not configured in Railway Variables (<code>TRON_WALLET_ADDRESS</code> / <code>EVM_WALLET_ADDRESS</code>).</div>
+{% endif %}
+
+<div class="form-box">
+  <form method="post" action="/renew">
     <input type="hidden" name="plan" value="{{ selected_plan }}" />
     <input type="hidden" name="network" value="{{ selected_network }}" />
-    <label class="muted">Account Username [Locked]</label>
-    <input type="text" value="{{ user.username }}" disabled />
-    <label class="muted">Registered Email [Locked]</label>
-    <input type="text" value="{{ user_email or 'Not Set' }}" disabled />
-    <label class="muted">Transaction Hash [TXID]</label>
-    <input type="text" name="txid" data-strict="lower" required />
+
+    <label class="field-label locked">Account Username [Locked]</label>
+    <input type="text" value="{{ user.username }}" readonly />
+
+    <label class="field-label locked">Registered Email [Locked]</label>
+    <input type="text" value="{{ user_email or 'Not Set' }}" readonly />
+
+    <label class="field-label" for="txid">Transaction Hash [TXID]</label>
+    <input type="text" id="txid" name="txid" required autocomplete="off" />
+
     <button type="submit" class="btn-primary">🔄 Submit Renewal Payment</button>
   </form>
 </div>
+
+<hr class="divider" />
+
+<p class="disclaimer-text">⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool designed for MetaTrader 5 and cTrader, and does not constitute financial, investment, or trading advice. Trading leveraged foreign exchange pairs [GBPUSD] and commodities [Gold / XAUUSD] carries a high level of risk and may not be suitable for all investors. Past backtest or simulated performance is not indicative of future results. You are solely responsible for your account configuration, risk per trade settings, and capital management—always test on a Demo account first and never trade with money you cannot afford to lose.</p>
 {% endblock %}
