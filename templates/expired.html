@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="muted">Overall Win Rate</div>
+  <div style="font-size: 26px; font-weight: 700; margin: 4px 0;">{{ win_rate_label }}</div>
+  <div class="muted">📊 Live aggregated performance across all active AFISBot Admin &amp; Client terminals.</div>
+</div>
+
+<div class="alert-err" style="line-height: 1.5;">
+  🚨 <strong>License Expired [0 days remaining]</strong>{% if exp_str %} [Expired on <code>{{ exp_str }}</code>]{% endif %}<br /><br />
+  Your automated trading bot has been paused. Please renew your license below to reactivate live 24/5 cloud execution.
+</div>
+
+<a href="/renew" class="btn-primary">🔄 Renew License</a>
+{% endblock %}
