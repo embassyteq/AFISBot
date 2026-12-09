@@ -1,15 +1,24 @@
 {% extends "base.html" %}
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/expired.css" />
+{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="muted">Overall Win Rate</div>
-  <div style="font-size: 26px; font-weight: 700; margin: 4px 0;">{{ win_rate_label }}</div>
-  <div class="muted">📊 Live aggregated performance across all active AFISBot Admin &amp; Client terminals.</div>
+<div>
+  <div class="metric-label">Overall Win Rate</div>
+  <div class="metric-value">{{ win_rate_label or "Tracking..." }}</div>
+  <p class="muted">📊 Live aggregated performance across all active AFISBot Admin &amp; Client terminals.</p>
 </div>
 
-<div class="alert-err" style="line-height: 1.5;">
-  🚨 <strong>License Expired [0 days remaining]</strong>{% if exp_str %} [Expired on <code>{{ exp_str }}</code>]{% endif %}<br /><br />
-  Your automated trading bot has been paused. Please renew your license below to reactivate live 24/5 cloud execution.
+<hr class="divider" />
+
+<div class="expired-box">
+  <p style="margin-bottom: 10px;">
+    🚨 <strong>License Expired [0 days remaining]</strong>{% if exp_str %} [Expired on <code>{{ exp_str }}</code>]{% endif %}
+  </p>
+  <p>Your automated trading bot has been paused. Please renew your license below to reactivate live 24/5 cloud execution.</p>
 </div>
 
 <a href="/renew" class="btn-primary">🔄 Renew License</a>
+
+<hr class="divider" />
 {% endblock %}
