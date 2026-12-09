@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/login.css" />
+{% endblock %}
 {% block content %}
 <div>
   <div class="metric-label">Overall Win Rate</div>
@@ -17,13 +20,15 @@
 
 <form method="post" action="/login">
   <label class="field-label" for="username">Username</label>
-  <input type="text" id="username" name="username" placeholder="Enter your username" required autocomplete="username" />
+  <input type="text" id="username" name="username" required autocomplete="username" />
 
   <label class="field-label" for="password">Password</label>
   <div class="pw-wrap">
-    <input type="password" id="password" name="password" placeholder="Enter your password" required autocomplete="current-password" />
+    <input type="password" id="password" name="password" required autocomplete="current-password" />
     <button type="button" class="pw-eye" onclick="var p=document.getElementById('password');p.type=p.type==='password'?'text':'password';" aria-label="Show password">👁</button>
   </div>
+
+  <p class="forgot-note">Forgot your email or password? Please contact AFISBot Support using the contact options at the bottom of this page.</p>
 
   <button type="submit" class="btn-primary">Sign In</button>
 </form>
@@ -32,4 +37,6 @@
 
 <p class="muted" style="margin-bottom: 10px;">Don't have an active license yet?</p>
 <a href="/payment" class="btn-secondary">💎 Get AFISBot License [Crypto]</a>
+
+<p class="disclaimer-text">⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool designed for MetaTrader 5 and cTrader, and does not constitute financial, investment, or trading advice. Trading leveraged foreign exchange pairs [GBPUSD] and commodities [Gold / XAUUSD] carries a high level of risk and may not be suitable for all investors. Past backtest or simulated performance is not indicative of future results. You are solely responsible for your account configuration, risk per trade settings, and capital management—always test on a Demo account first and never trade with money you cannot afford to lose.</p>
 {% endblock %}
