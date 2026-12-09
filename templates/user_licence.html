@@ -1,65 +1,95 @@
 {% extends "base.html" %}
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/user_licence.css" />
+{% endblock %}
 {% block content %}
 <a href="/admin" class="back-pill">← Back to Admin</a>
 
-{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
-{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+{% if flash_ok %}
+<div class="alert-ok">{{ flash_ok }}</div>
+{% endif %}
+{% if flash_err %}
+<div class="alert-err">{{ flash_err }}</div>
+{% endif %}
 
-<input type="text" id="licSearch" placeholder="🔍 Search by username..." oninput="filterRows('licSearch', '.lic-row')" />
+<input type="text" class="search-box" id="userSearchInput" placeholder="🔍 Search by username..." oninput="filterUsers()" autocomplete="off" />
 
-<div class="card" style="padding:10px;">
-  <div class="row-between muted" style="font-weight:700; padding-bottom:6px; border-bottom:1px solid var(--border);">
-    <span style="width:26%;">Status</span>
-    <span style="width:32%;">User</span>
-    <span style="width:24%;">Uptime</span>
-    <span style="width:18%; text-align:right;">Open</span>
-  </div>
+<div class="user-grid-head">
+  <span>Status:</span>
+  <span>User:</span>
+  <span>Uptime:</span>
+  <span>Open:</span>
+</div>
+
+<div id="userRowsList">
   {% for u in users %}
-  <div class="row-between lic-row" data-user="{{ u.username }}" style="padding:8px 0; border-bottom:1px solid var(--border); font-size:12px;">
-    <span style="width:26%;">{{ "🟢 ACTIVE" if u.is_effectively_active else "🔴 PAUSED" }}</span>
-    <span style="width:32%; overflow:hidden; text-overflow:ellipsis;">{{ u.username }}</span>
-    <span style="width:24%;">{{ u.uptime_label }}</span>
-    <span style="width:18%; text-align:right;">
-      <button type="button" class="icon-btn" style="width:auto; padding:0 8px; font-size:11px;"
-        onclick="openLicModal('{{ u.username }}', '{{ u.email or 'No Email' }}', '{{ u.uptime_label }}', '{{ u.exp_dmy }}', {{ 'true' if u.is_effectively_active else 'false' }})">Info</button>
-    </span>
+  <div class="user-row" data-uname="{{ u.username | lower }}">
+    <span class="status-txt">{{ "🟢 ACTIVE" if u.is_effectively_active else "🔴 PAUSED" }}</span>
+    <span style="word-break: break-all;">{{ u.username }}</span>
+    <span>{{ u.uptime_label }}</span>
+    <button type="button" class="info-btn"
+      data-user="{{ u.username }}"
+      data-email="{{ u.email or 'N/A' }}"
+      data-status="{{ 'ACTIVE' if u.is_effectively_active else 'PAUSED' }}"
+      data-uptime="{{ u.uptime_label }}"
+      data-exp="{{ u.exp_dmy }}"
+      data-active="{{ '1' if u.license_active else '0' }}"
+      onclick="openUserModal(this)">Info</button>
   </div>
   {% endfor %}
 </div>
 
-<div id="licModal" class="modal-backdrop">
+<hr class="divider" />
+
+<div class="modal-backdrop" id="userInfoModal">
   <div class="modal-box">
-    <div class="row-between" style="margin-bottom:10px;">
+    <div class="row-between" style="margin-bottom: 14px;">
       <strong>📋 Account Details</strong>
-      <button type="button" class="icon-btn" onclick="closeModal('licModal')">✕</button>
+      <button type="button" class="icon-btn" onclick="document.getElementById('userInfoModal').classList.remove('open')">✕</button>
     </div>
-    <p style="font-size:13px; margin-bottom:6px;"><strong>User:</strong> <code id="lm_user"></code></p>
-    <p style="font-size:13px; margin-bottom:6px;"><strong>Email:</strong> <code id="lm_email"></code></p>
-    <p style="font-size:13px; margin-bottom:12px;"><strong>License:</strong> <code id="lm_lic"></code></p>
+
+    <p style="font-size: 14px; margin-bottom: 6px;"><strong>User:</strong> <span id="mUser"></span></p>
+    <p style="font-size: 14px; margin-bottom: 6px;"><strong>Email:</strong> <span id="mEmail"></span></p>
+    <p style="font-size: 14px; margin-bottom: 12px;"><strong>License:</strong> <span id="mLic"></span></p>
+
     <form method="post" action="/admin/action">
-      <input type="hidden" id="lm_action" name="action_type" />
-      <input type="hidden" id="lm_payload" name="payload_json" />
-      <label class="muted">Enter Admin PIN</label>
-      <input type="password" name="admin_pin" data-strict="nospace" required />
-      <button type="submit" id="lm_btn" class="btn-primary"></button>
+      <input type="hidden" name="action_type" id="mActionType" />
+      <input type="hidden" name="payload_json" id="mPayloadJson" />
+
+      <label class="field-label" for="mAdminPin">Enter Admin PIN</label>
+      <input type="password" name="admin_pin" id="mAdminPin" required autocomplete="off" />
+
+      <button type="submit" class="btn-primary" id="mSubmitBtn">⏸ Pause License</button>
     </form>
   </div>
 </div>
+
 <script>
-function filterRows(inputId, selector) {
-  const q = document.getElementById(inputId).value.toLowerCase().trim();
-  document.querySelectorAll(selector).forEach(el => {
-    el.style.display = el.dataset.user.includes(q) ? "flex" : "none";
+function filterUsers() {
+  var q = (document.getElementById("userSearchInput").value || "").trim().toLowerCase();
+  var rows = document.querySelectorAll("#userRowsList .user-row");
+  rows.forEach(function (r) {
+    var u = r.getAttribute("data-uname") || "";
+    r.style.display = u.indexOf(q) !== -1 ? "grid" : "none";
   });
 }
-function openLicModal(u, email, uptime, exp, active) {
-  document.getElementById("lm_user").textContent = u;
-  document.getElementById("lm_email").textContent = email;
-  document.getElementById("lm_lic").textContent = uptime + " left, expires " + exp;
-  document.getElementById("lm_action").value = active ? "pause_user" : "activate_user";
-  document.getElementById("lm_payload").value = JSON.stringify({username: u});
-  document.getElementById("lm_btn").textContent = active ? "⏸️ Pause License" : "▶️ Activate License";
-  openModal("licModal");
+
+function openUserModal(btn) {
+  var u = btn.getAttribute("data-user");
+  var em = btn.getAttribute("data-email");
+  var st = btn.getAttribute("data-status");
+  var up = btn.getAttribute("data-uptime");
+  var ex = btn.getAttribute("data-exp");
+  var isAct = btn.getAttribute("data-active") === "1";
+
+  document.getElementById("mUser").textContent = u;
+  document.getElementById("mEmail").textContent = em;
+  document.getElementById("mLic").textContent = st + " (" + up + " · Exp: " + ex + ")";
+  document.getElementById("mActionType").value = isAct ? "pause_user" : "activate_user";
+  document.getElementById("mPayloadJson").value = JSON.stringify({username: u});
+  document.getElementById("mAdminPin").value = "";
+  document.getElementById("mSubmitBtn").textContent = isAct ? "⏸ Pause License" : "▶️ Activate License";
+  document.getElementById("userInfoModal").classList.add("open");
 }
 </script>
 {% endblock %}
