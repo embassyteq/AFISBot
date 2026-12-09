@@ -4,18 +4,11 @@ import secrets
 import string
 import smtplib
 from email.message import EmailMessage
-import streamlit as st
 
 
 def get_secret(key: str, default: str = "") -> str:
-    try:
-        if key in st.secrets:
-            val = st.secrets[key]
-            if val is not None and str(val).strip() != "":
-                return str(val)
-    except Exception:
-        pass
-    return os.environ.get(key, default)
+    val = os.environ.get(key, default)
+    return str(val) if val is not None else default
 
 
 def _sec_helper(k: str) -> str:
