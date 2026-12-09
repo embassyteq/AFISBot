@@ -9,17 +9,17 @@
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
   {% if user %}
-  <link rel="stylesheet" href="/static/css/sidebar.css" />
+  <link rel="stylesheet" href="/static/css/sidebar.css?v=2" />
   {% endif %}
   {% block page_css %}{% endblock %}
-  <script src="/static/js/theme.js" defer></script>
-  <script src="/static/js/app.js" defer></script>
+  <script src="/static/js/theme.js?v=2" defer></script>
+  <script src="/static/js/app.js?v=2" defer></script>
 </head>
 <body>
   <div class="topbar">
     <div class="nav-left">
       {% if user %}
-      <button type="button" class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
+      <button type="button" class="icon-btn" id="menuBtn" aria-label="Menu" onclick="document.body.classList.add('drawer-open')">☰</button>
       {% endif %}
       <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle theme">🔆</button>
     </div>
@@ -31,13 +31,13 @@
     <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
   </div>
 
-  {% if user %}
+    {% if user %}
   {% set is_expired_lic = "Expired" in (license_status or "") %}
   {% set display_email = (profile.email if profile and profile.email else (user.email if user.email else (support_email if user.is_owner else "Not set"))) %}
-  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <div class="drawer-backdrop" id="drawerBackdrop" onclick="document.body.classList.remove('drawer-open')"></div>
   <aside class="drawer-panel" id="drawerPanel">
     <div class="sb-top">
-      <button type="button" class="sb-close" id="drawerClose" aria-label="Close sidebar">«</button>
+      <button type="button" class="sb-close" id="drawerClose" aria-label="Close sidebar" onclick="document.body.classList.remove('drawer-open')">«</button>
     </div>
 
     <div class="sb-title">👤 Profile</div>
@@ -63,13 +63,13 @@
     <div class="sb-nav">
       {% if user.is_owner %}
       <a href="/dashboard" class="sb-btn">📈 Client Dashboard</a>
-      <button type="button" class="sb-btn" id="openTgBtn">📲 Telegram Alerts</button>
+      <button type="button" class="sb-btn" id="openTgBtn" onclick="document.body.classList.remove('drawer-open');document.getElementById('tgModal').classList.add('open');">📲 Telegram Alerts</button>
       <a href="/admin" class="sb-btn">👑 Admin Dashboard</a>
       {% elif is_expired_lic %}
       <a href="/renew" class="sb-btn">🔄 Renew License</a>
       {% else %}
       <a href="/renew" class="sb-btn">🔄 Renew License</a>
-      <button type="button" class="sb-btn" id="openTgBtn">📲 Telegram Alerts</button>
+      <button type="button" class="sb-btn" id="openTgBtn" onclick="document.body.classList.remove('drawer-open');document.getElementById('tgModal').classList.add('open');">📲 Telegram Alerts</button>
       {% endif %}
     </div>
 
@@ -83,7 +83,7 @@
     <div class="modal-box">
       <div class="row-between" style="margin-bottom: 12px;">
         <strong>📲 Telegram Signal Alerts</strong>
-        <button type="button" class="icon-btn" id="closeTgBtn">✕</button>
+        <button type="button" class="icon-btn" id="closeTgBtn" onclick="document.getElementById('tgModal').classList.remove('open')">✕</button>
       </div>
       <div class="grid-2" style="margin-bottom: 12px;">
         <a href="https://t.me" target="_blank" rel="noopener" class="btn-secondary">🤖 Open Bot</a>
@@ -125,4 +125,3 @@
   </main>
 </body>
 </html>
-
