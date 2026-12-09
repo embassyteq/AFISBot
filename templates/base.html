@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>{{ title or "AFISBot" }}</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/favicon.ico" />
+  <link rel="apple-touch-icon" sizes="400x400" href="/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-title" content="AFISBot" />
+  <meta name="theme-color" content="#960116" />
+    <link rel="stylesheet" href="styles/style.css" />
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/static/afisbot.png" alt="AFISBot" />
+      <span>
+        {{ "AFISBot" }}
+        </span>
+    </div>
+    <div class="nav-actions">
+      <button type="button" class="icon-btn" id="themeBtn" onclick="toggleTheme()">☀️</button>
+      {% if user %}
+      <a href="/logout" class="icon-btn" style="text-decoration:none;">Logout</a>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="scripts/main.js"></script>
+</body>
+</html>
