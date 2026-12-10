@@ -152,3 +152,194 @@ class CTraderOpenAPIExecutor:
         elif isinstance(payload, ProtoOATraderRes):
             self.money_digits = getattr(payload.trader, "moneyDigits", 2)
             self.equity = payload.trader.balance / (10 ** self.money_digits)
+
+        elif isinstance(payload, ProtoOAExecutionEvent):
+            if payload.HasField("position"):
+                pos_id = int(payload.position.positionId)
+                exec_price = getattr(payload.position, "price", 0.0)
+                if self._order_event and not self._order_event.is_set():
+                    self._last_order_result = {"ok": True, "ticket": pos_id, "entry": exec_price}
+                    self._order_event.set()
+            if payload.HasField("deal") and payload.deal.HasField("closePositionDetail"):
+                detail = payload.deal.closePositionDetail
+                pos_id = int(payload.deal.positionId)
+                digits = getattr(detail, "moneyDigits", self.money_digits)
+                net = (detail.grossProfit + detail.swap + detail.commission) / (10 ** digits)
+                self.closed_pnl_by_position[pos_id] = round(net, 2)
+
+        elif isinstance(payload, ProtoOAOrderErrorEvent):
+            if self._order_event and not self._order_event.is_set():
+                self._last_order_result = {"ok": False, "error": getattr(payload, "description", "cTrader Order Error")}
+                self._order_event.set()
+
+        elif isinstance(payload, ProtoOAGetTrendbarsRes):
+            key = f"{payload.symbolId}_{payload.period}"
+            rows = []
+            for b in payload.trendbar:
+                low = b.low / 100000.0
+                rows.append({
+                    "time": pd.to_datetime(b.utcTimestampInMinutes * 60, unit="s", utc=True),
+                    "open": low + (b.deltaOpen / 100000.0),
+                    "high": low + (b.deltaHigh / 100000.0),
+                    "low": low,
+                    "close": low + (b.deltaClose / 100000.0),
+                })
+            df = pd.DataFrame(rows)
+            if not df.empty:
+                df = df.set_index("time").sort_index()
+            self._bar_results[key] = df
+            if key in self._bar_events:
+                self._bar_events[key].set()
+
+    def ensure_connected(self) -> bool:
+        if self.authenticated:
+            return True
+        logging.info(f"Reconnecting cTrader Account {self.account_id}...")
+        if not reactor.running:
+            thread = threading.Thread(target=self._run_reactor, daemon=True)
+            thread.start()
+        else:
+            try:
+                reactor.callFromThread(self.client.stopService)
+            except Exception:
+                pass
+            time.sleep(0.5)
+            reactor.callFromThread(self.client.startService)
+
+        for _ in range(25):
+            if self.authenticated:
+                return True
+            time.sleep(0.5)
+        return False
+
+    def refresh_account_and_positions(self):
+        t_req = ProtoOATraderReq()
+        t_req.ctidTraderAccountId = self.account_id
+        self._safe_send(t_req)
+
+        r_req = ProtoOAReconcileReq()
+        r_req.ctidTraderAccountId = self.account_id
+        self._safe_send(r_req)
+
+    def _clamp_vol(self, symbol: str, raw_vol: int) -> int:
+        min_v = self.symbol_min_vol.get(symbol, 100)
+        step_v = max(1, self.symbol_step_vol.get(symbol, 100))
+        v = max(int(raw_vol), min_v)
+        return (v // step_v) * step_v
+
+    def trail_breakeven_positions(self, current_prices: Dict[str, float]) -> None:
+        for pos in self.open_positions:
+            sym = pos.get("symbol")
+            price = current_prices.get(sym, 0.0)
+            entry = pos.get("entry", 0.0)
+            sl = pos.get("sl", 0.0)
+            tp = pos.get("tp", 0.0)
+            direction = pos.get("direction")
+            if not price or not entry or not sl:
+                continue
+
+            digits = self.symbol_digits.get(sym, 5 if sym == "GBPUSD" else 2)
+            pad = 0.00005 if sym == "GBPUSD" else 0.15
+            be_level = round(entry + (pad if direction == "BUY" else -pad), digits)
+
+            if direction == "BUY":
+                risk_d = entry - sl
+                if risk_d <= 0 or price < entry + (1.5 * risk_d) or sl >= be_level:
+                    continue
+            elif direction == "SELL":
+                risk_d = sl - entry
+                if risk_d <= 0 or price > entry - (1.5 * risk_d) or sl <= be_level:
+                    continue
+            else:
+                continue
+
+            req = ProtoOAAmendPositionSLTPReq()
+            req.ctidTraderAccountId = self.account_id
+            req.positionId = int(pos["ticket"])
+            req.stopLoss = be_level
+            if tp > 0:
+                req.takeProfit = tp
+            self._safe_send(req)
+            logging.info(f"[{sym}] Trailed SL to BE ({be_level}) on {pos['ticket']}")
+
+    def get_ohlcv(self, symbol: str, period_enum, count: int = 250) -> Optional[pd.DataFrame]:
+        sym_id = self.symbol_ids.get(symbol)
+        if not sym_id:
+            return None
+
+        key = f"{sym_id}_{period_enum}"
+        evt = threading.Event()
+        self._bar_events[key] = evt
+
+        now_ms = int(time.time() * 1000)
+        minutes_per_bar = {
+            ProtoOATrendbarPeriod.M5: 5,
+            ProtoOATrendbarPeriod.M15: 15,
+            ProtoOATrendbarPeriod.H1: 60,
+            ProtoOATrendbarPeriod.H4: 240,
+        }.get(period_enum, 15)
+
+        lookback_bars = int(count * 1.65)
+        req = ProtoOAGetTrendbarsReq()
+        req.ctidTraderAccountId = self.account_id
+        req.symbolId = sym_id
+        req.period = period_enum
+        req.fromTimestamp = now_ms - (lookback_bars * minutes_per_bar * 60 * 1000)
+        req.toTimestamp = now_ms
+        self._safe_send(req)
+
+        if evt.wait(timeout=10.0):
+            return self._bar_results.get(key)
+        return None
+
+    def place_market_order(
+        self,
+        symbol: str,
+        direction: str,
+        entry_price: float,
+        stop_loss: float,
+        take_profit: float,
+        risk_pct: float = 1.0,
+    ) -> dict:
+        sym_id = self.symbol_ids.get(symbol)
+        if not sym_id:
+            return {"ok": False, "error": f"Symbol {symbol} not mapped"}
+
+        risk_usd = self.equity * (risk_pct / 100.0)
+        stop_dist = abs(entry_price - stop_loss)
+        if stop_dist <= 0:
+            return {"ok": False, "error": "Invalid stop distance"}
+
+        if symbol == "GBPUSD":
+            lots = max(0.01, round(risk_usd / (stop_dist * 100000.0), 2))
+            volume_cents = int(lots * 10000000)
+        else:
+            lots = max(0.01, round(risk_usd / (stop_dist * 100.0), 2))
+            volume_cents = int(lots * 10000)
+
+        volume_cents = self._clamp_vol(symbol, volume_cents)
+        rel_sl = int(round(abs(entry_price - stop_loss) * 100000))
+        rel_tp = int(round(abs(take_profit - entry_price) * 100000))
+
+        self._last_order_result = {}
+        self._order_event = threading.Event()
+
+        req = ProtoOANewOrderReq()
+        req.ctidTraderAccountId = self.account_id
+        req.symbolId = sym_id
+        req.orderType = ProtoOAOrderType.MARKET
+        req.tradeSide = ProtoOATradeSide.BUY if direction == "BUY" else ProtoOATradeSide.SELL
+        req.volume = volume_cents
+        req.relativeStopLoss = rel_sl
+        req.relativeTakeProfit = rel_tp
+        req.comment = "AFIS_v1_ALMS"
+        self._safe_send(req)
+
+        if self._order_event.wait(timeout=10.0) and self._last_order_result.get("ok"):
+            return {
+                "ok": True,
+                "ticket": self._last_order_result["ticket"],
+                "lots": lots,
+                "entry": self._last_order_result.get("entry") or entry_price,
+            }
+        return {"ok": False, "error": self._last_order_result.get("error", "Order confirmation timeout")}
