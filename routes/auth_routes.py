@@ -11,6 +11,8 @@ from utils.sec_pay_sms import get_secret, hash_pw
 from utils.session_auth import make_auth_cookie_token
 from utils.input_sync import validate_strict_username
 from utils.time_zone import format_local_dt
+from utils.app_settings import get_live_plans
+
 
 router = APIRouter()
 
