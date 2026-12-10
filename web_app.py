@@ -2,10 +2,13 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-
 from routes.auth_routes import router as auth_router
 from routes.client_routes import router as client_router
 from routes.admin_routes import router as admin_router
+from routes.shared import templates as shared_templates
+from utils.telegram_links import get_telegram_links
+
+shared_templates.env.globals["get_telegram_links"] = get_telegram_links
 
 app = FastAPI(title="AFISBot")
 
