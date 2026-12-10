@@ -9,7 +9,6 @@ from utils.session_auth import verify_auth_cookie_token
 
 router = APIRouter()
 
-
 def _require_owner(request: Request):
     for raw_val in request.cookies.values():
         parsed = verify_auth_cookie_token(raw_val)
@@ -17,6 +16,13 @@ def _require_owner(request: Request):
             return parsed
     return None
 
+def _support_email() -> str:
+    return (
+        os.getenv("SUPPORT_EMAIL")
+        or os.getenv("SMTP_EMAIL")
+        or os.getenv("GMAIL_USER")
+        or ""
+    ).strip()
 
 def _render(request: Request, name: str, ctx: dict):
     try:
@@ -24,13 +30,13 @@ def _render(request: Request, name: str, ctx: dict):
     except TypeError:
         return templates.TemplateResponse(name, {"request": request, **ctx})
 
-
 @router.get("/admin/settings")
 async def settings_page(request: Request, msg: str = ""):
     try:
         user = _require_owner(request)
         if not user:
             return RedirectResponse("/login", status_code=303)
+        support_email = _support_email()
         return _render(
             request,
             "settings.html",
@@ -38,19 +44,18 @@ async def settings_page(request: Request, msg: str = ""):
                 "title": "AFISBot Settings",
                 "header_title": "Admin Settings",
                 "user": user,
-                "profile": None,
-                "license_status": "Admin",
-                "support_email": os.getenv("SUPPORT_EMAIL", "").strip(),
+                "profile": {"email": support_email} if support_email else None,
+                "license_status": "Unlimited [Lifetime]",
+                "support_email": support_email,
                 "cfg": get_billing_settings(),
+
                 "recipients": list_license_users(),
                 "flash": msg,
             },
         )
-
     except Exception:
         traceback.print_exc()
         return PlainTextResponse("Settings error — check web logs", status_code=500)
-
 
 @router.post("/admin/settings/billing")
 async def update_billing(
@@ -71,7 +76,6 @@ async def update_billing(
         }
     )
     return RedirectResponse("/admin/settings?msg=Billing+saved", status_code=303)
-
 
 @router.post("/admin/settings/email")
 async def email_users(
