@@ -11,12 +11,12 @@
   top: 0;
   left: 0;
   bottom: 0;
-  width: 50vw;
-  max-width: 240px;
-  min-width: 205px;
+  width: 50vw !important;
+  max-width: 50vw !important;
+  min-width: 0 !important;
   background: #0e1014;
   border-right: 1px solid #262626;
-  padding: 18px 18px 32px;
+  padding: 18px 16px 32px;
   z-index: 201;
   overflow-y: auto;
   transform: translateX(-100%);
