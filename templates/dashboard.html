@@ -54,6 +54,9 @@
 <p class="muted" style="margin-bottom: 10px;">⚙️ Configure / Edit cTrader Account Credentials</p>
 <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Edit Broker's Settings</button>
 <p class="muted">Account: <strong>{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong>{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
+{% if profile.ctrader_account_id and not profile.ctrader_access_token %}
+<p>Last credentials were rejected. Re-enter valid keys.</p>
+{% endif %}
 
 <hr class="divider" />
 
@@ -176,6 +179,10 @@
       <label class="field-label">Daily Loss Limit [%]</label>
       <input type="number" step="0.5" name="daily_loss_limit_pct" value="{{ cfg.daily_loss_limit_pct }}" required />
 
+      {% if profile.ctrader_account_id and not profile.ctrader_access_token %}
+      <p>Last credentials were rejected. Re-enter valid keys.</p>
+      {% endif %}
+      
       <button type="submit" class="btn-primary">💾 Save Risk Settings</button>
     </form>
   </div>
