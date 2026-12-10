@@ -27,10 +27,10 @@
   </form>
 
   <form class="settings-card" method="post" action="/admin/settings/email">
-    <h2>📧 Email License Users</h2>
+    <h3>📧 Email License Users</h3>
     <label for="target">Recipient</label>
     <select id="target" name="target">
-      <option value="all">All license users ({{ recipients|length }})</option>
+      <option value="all">All Licensed Users [{{ recipients|length }}]</option>
       {% for u in recipients %}
       <option value="{{ u.email }}">{{ u.username }} ({{ u.email }})</option>
       {% endfor %}
