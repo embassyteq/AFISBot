@@ -15,6 +15,16 @@ def _sec_helper(k: str) -> str:
     return get_secret(k, "")
 
 
+def _smtp_env() -> tuple[str, str]:
+    user = (get_secret("SMTP_EMAIL") or get_secret("GMAIL_USER")).strip()
+    raw_pwd = (
+        get_secret("SMTP_APP_PASSWORD")
+        or get_secret("SMTP_PASSWORD")
+        or get_secret("GMAIL_APP_PASSWORD")
+    )
+    return user, raw_pwd.replace(" ", "").strip()
+
+
 def hash_pw(pw: str) -> str:
     return hashlib.sha256(pw.encode("utf-8")).hexdigest()
 
@@ -34,12 +44,11 @@ def generate_strong_password(length: int = 9) -> str:
 
 
 def send_afis_email(to_email: str, subject: str, body: str) -> tuple[bool, str]:
-    smtp_user = get_secret("SMTP_EMAIL").strip()
-    smtp_pass = get_secret("SMTP_APP_PASSWORD").replace(" ", "").strip()
+    smtp_user, smtp_pass = _smtp_env()
     if not smtp_user or not smtp_pass:
         return False, "SMTP env vars (SMTP_EMAIL / SMTP_APP_PASSWORD) not configured."
 
-    host = "https://gmail.com"
+    host = ".".join(("smtp", "gmail", "com"))
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = f"AFISBot Support <{smtp_user}>"
