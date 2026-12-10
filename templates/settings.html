@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/settings.css?v=4">
+<link rel="stylesheet" href="/static/css/history_admin.css">
+<link rel="stylesheet" href="/static/css/settings.css?v=6">
 {% endblock %}
 
 {% block content %}
@@ -22,7 +23,7 @@
     <label for="wallet_address">Wallet Address</label>
     <input id="wallet_address" name="wallet_address" type="text" value="{{ cfg.wallet_address }}" required>
 
-    <button class="settings-btn-primary" type="submit">💾 Save Price &amp; Wallet</button>
+    <button class="btn-danger" type="submit">💾 Save Price &amp; Wallet</button>
   </form>
 
   <form class="settings-card" method="post" action="/admin/settings/email">
@@ -41,9 +42,9 @@
     <label for="body">Message</label>
     <textarea id="body" name="body" rows="5" required></textarea>
 
-    <button class="settings-btn-primary" type="submit">📨 Send Email</button>
+    <button class="btn-danger" type="submit">📨 Send Email</button>
   </form>
-</section>
 
-<a class="settings-back-pill" href="/admin">← Back to Admin</a>
+  <a class="btn-secondary settings-back" href="/admin">← Back to Admin</a>
+</section>
 {% endblock %}
