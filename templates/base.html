@@ -84,8 +84,8 @@
 
 <script>
 (function () {
-  var openedAt = 0;
   var POPUP_SEL = ".modal, .popup, .dialog-backdrop, [data-modal], [role='dialog']";
+  var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
 
   function isVisible(el) {
     if (!el || el.hidden) return false;
@@ -96,9 +96,19 @@
   function closePopup(el) {
     if (!el) return;
     if (el.tagName === "DIALOG" && el.open && el.close) { el.close(); return; }
-    el.hidden = true;
-    el.style.display = "none";
-    el.classList.remove("open", "show", "active", "is-open");
+
+    var closeBtn = el.querySelector(CLOSE_SEL);
+    if (closeBtn) { closeBtn.click(); return; }
+
+    var hadOpenClass = /\b(open|show|active|is-open)\b/.test(el.className || "");
+    if (hadOpenClass) {
+      el.classList.remove("open", "show", "active", "is-open");
+      el.style.removeProperty("display");
+    } else if (el.style.display && el.style.display !== "none") {
+      el.style.display = "none";
+    } else {
+      el.hidden = true;
+    }
     el.setAttribute("aria-hidden", "true");
   }
 
@@ -111,11 +121,7 @@
 
   document.addEventListener("click", function (e) {
     var t = e.target;
-    if (t.closest("[data-open-modal], #open-telegram-modal")) {
-      openedAt = Date.now();
-      return;
-    }
-    if (Date.now() - openedAt < 250) return;
+    if (t.closest(CLOSE_SEL)) return;
 
     var backdrop = findBackdrop(t);
     if (backdrop && isVisible(backdrop)) { closePopup(backdrop); return; }
@@ -125,15 +131,8 @@
       var inside = e.clientX >= r.left && e.clientX <= r.right &&
                    e.clientY >= r.top && e.clientY <= r.bottom;
       if (!inside) t.close();
-      return;
     }
-
-    document.querySelectorAll(POPUP_SEL).forEach(function (box) {
-      if (!isVisible(box) || box.contains(t)) return;
-      var wrap = box.parentElement && findBackdrop(box.parentElement);
-      closePopup(wrap || box);
-    });
-  }, true);
+  });
 })();
 </script>
 <script>
