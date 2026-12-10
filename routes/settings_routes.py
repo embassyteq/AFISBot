@@ -5,20 +5,17 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from routes.shared import templates
 from utils.admin_mailer import list_license_users, send_license_email
 from utils.app_settings import get_billing_settings, save_billing_settings
+from utils.session_auth import verify_auth_cookie_token
 
 router = APIRouter()
 
 
 def _require_owner(request: Request):
-    user = getattr(request.state, "user", None)
-    if user is None:
-        try:
-            user = request.session.get("user")
-        except Exception:
-            user = None
-    if isinstance(user, dict):
-        return user if user.get("is_owner") else None
-    return user if getattr(user, "is_owner", False) else None
+    for raw_val in request.cookies.values():
+        parsed = verify_auth_cookie_token(raw_val)
+        if parsed and parsed.get("is_owner"):
+            return parsed
+    return None
 
 
 def _render(request: Request, name: str, ctx: dict):
