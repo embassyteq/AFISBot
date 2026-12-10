@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/settings.css?v=1">
+{% endblock %}
+
+{% block content %}
+<section class="settings-wrap">
+  <a class="back-link" href="/admin">← Admin Dashboard</a>
+  {% if flash %}<p class="settings-flash">{{ flash }}</p>{% endif %}
+
+  <form class="settings-card" method="post" action="/admin/settings/billing">
+    <h2>💎 License Price &amp; Wallet</h2>
+    <label for="license_price_usd">New License Price (USD)</label>
+    <input id="license_price_usd" name="license_price_usd" type="number" step="0.01" value="{{ cfg.license_price_usd }}" required>
+
+    <label for="renew_price_usd">Renewal Price (USD)</label>
+    <input id="renew_price_usd" name="renew_price_usd" type="number" step="0.01" value="{{ cfg.renew_price_usd }}" required>
+
+    <label for="wallet_network">Network</label>
+    <input id="wallet_network" name="wallet_network" type="text" value="{{ cfg.wallet_network }}" required>
+
+    <label for="wallet_address">Wallet Address</label>
+    <input id="wallet_address" name="wallet_address" type="text" value="{{ cfg.wallet_address }}" required>
+
+    <button type="submit">💾 Save Price &amp; Wallet</button>
+  </form>
+
+  <form class="settings-card" method="post" action="/admin/settings/email">
+    <h2>📧 Email License Users</h2>
+    <label for="target">Recipient</label>
+    <select id="target" name="target">
+      <option value="all">All license users ({{ recipients|length }})</option>
+      {% for u in recipients %}
+      <option value="{{ u.email }}">{{ u.username }} ({{ u.email }})</option>
+      {% endfor %}
+    </select>
+
+    <label for="subject">Subject</label>
+    <input id="subject" name="subject" type="text" required>
+
+    <label for="body">Message</label>
+    <textarea id="body" name="body" rows="5" required></textarea>
+
+    <button type="submit">📨 Send Email</button>
+  </form>
+</section>
+{% endblock %}
