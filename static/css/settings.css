@@ -1,3 +1,7 @@
+body {
+  padding-bottom: 84px;
+}
+
 .settings-wrap {
   display: flex;
   flex-direction: column;
@@ -58,5 +62,15 @@
 }
 
 .settings-back {
-  align-self: flex-start;
+  position: fixed;
+  left: 14px;
+  bottom: 16px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  padding: 11px 18px;
+  border-radius: 999px;
+  background: rgba(15, 17, 23, 0.94);
+  text-decoration: none;
 }
