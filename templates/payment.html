@@ -1,29 +1,30 @@
 {% extends "base.html" %}
+
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/payment.css" />
+<link rel="stylesheet" href="/static/css/payment.css?v=2">
 {% endblock %}
+
 {% block content %}
-<a href="/" class="back-pill">← Back to Home</a>
+<a class="back-pill" href="/">← Back to Home</a>
 
-<p class="intro-copy">Select a subscription plan, send USDT/USDC, and submit your TXID to receive your login via email.</p>
+<p class="intro-copy">
+  Select a subscription plan, send USDT/USDC, and submit your TXID to receive your login via email.
+</p>
 
-{% if flash_ok %}
-<div class="alert-ok">{{ flash_ok }}</div>
-{% endif %}
 {% if flash_err %}
 <div class="alert-err">{{ flash_err }}</div>
 {% endif %}
 
-<form method="get" action="/payment" id="planNetForm">
-  <label class="field-label" for="planSelect">Choose Subscription Plan</label>
-  <select id="planSelect" name="plan" onchange="this.form.submit()">
+<form method="get" action="/payment">
+  <label class="field-label" for="plan">Choose Subscription Plan</label>
+  <select id="plan" name="plan" onchange="this.form.submit()">
     {% for k, label in plan_options.items() %}
     <option value="{{ k }}" {% if k == selected_plan %}selected{% endif %}>{{ label }}</option>
     {% endfor %}
   </select>
 
-  <label class="field-label" for="netSelect">Select Stablecoin &amp; Network [USDT / USDC Only]</label>
-  <select id="netSelect" name="network" onchange="this.form.submit()">
+  <label class="field-label" for="network">Select Stablecoin &amp; Network [USDT / USDC Only]</label>
+  <select id="network" name="network" onchange="this.form.submit()">
     {% for net in networks %}
     <option value="{{ net }}" {% if net == selected_network %}selected{% endif %}>{{ net }}</option>
     {% endfor %}
@@ -32,54 +33,94 @@
 
 {% if chosen_wallet %}
 <div class="info-banner">
-  <strong>Send Exactly <code>${{ price_usd }}</code> [<code>{{ selected_network }}</code>]</strong> — Tap the copy button below:
+  <strong>Send Exactly ${{ price_usd }} [ {{ selected_network }} ]</strong> — Tap the copy button below:
 </div>
 
 <div class="copy-card">
   <div class="copy-meta">
     <span class="copy-title">{{ selected_network }} Wallet Address</span>
-    <span class="copy-addr" id="walletAddrText">{{ chosen_wallet }}</span>
+    <span class="copy-addr" id="walletAddr">{{ chosen_wallet }}</span>
   </div>
-  <button type="button" class="copy-btn" onclick="navigator.clipboard.writeText('{{ chosen_wallet }}');this.textContent='✅ Copied';setTimeout(()=>this.textContent='📋 Copy',1800);">📋 Copy</button>
+  <button type="button" class="copy-btn" id="copyWalletBtn">📋 Copy</button>
 </div>
 
 {% if qr_b64 %}
 <div class="qr-wrap">
-  <img src="data:image/png;base64,{{ qr_b64 }}" alt="Wallet QR Code" class="qr-img" />
-  <span class="qr-caption">Scan or tap below to enlarge {{ selected_network }} QR</span>
+  <img class="qr-img" src="data:image/png;base64,{{ qr_b64 }}" alt="Wallet QR Code">
+  <p class="qr-caption">Scan or tap below to enlarge {{ selected_network }} QR</p>
 </div>
 
 <details class="qr-accordion">
   <summary>🔍 Tap to Enlarge QR Code</summary>
   <div class="qr-large-box">
-    <img src="data:image/png;base64,{{ qr_b64 }}" alt="Enlarged Wallet QR Code" class="qr-large-img" />
-    <span class="qr-caption" style="word-break: break-all;">{{ selected_network }} — {{ chosen_wallet }}</span>
+    <img class="qr-large-img" src="data:image/png;base64,{{ qr_b64 }}" alt="Enlarged Wallet QR Code">
+    <p class="qr-caption">{{ selected_network }} — {{ chosen_wallet }}</p>
   </div>
 </details>
 {% endif %}
 {% else %}
-<div class="alert-err">⚠️ Receiving wallet address is not configured in Railway Variables (<code>TRON_WALLET_ADDRESS</code> / <code>EVM_WALLET_ADDRESS</code>).</div>
+<div class="alert-err">
+  ⚠ Receiving wallet address is not configured in Railway Variables (<code>TRON_WALLET_ADDRESS</code> / <code>EVM_WALLET_ADDRESS</code>).
+</div>
 {% endif %}
 
-<div class="form-box">
-  <form method="post" action="/payment">
-    <input type="hidden" name="plan" value="{{ selected_plan }}" />
-    <input type="hidden" name="network" value="{{ selected_network }}" />
+<form class="form-box" method="post" action="/payment/submit">
+  <input type="hidden" name="plan" value="{{ selected_plan }}">
+  <input type="hidden" name="network" value="{{ selected_network }}">
 
-    <label class="field-label" for="desired_username">Your Username [letters &amp; numbers only]</label>
-    <input type="text" id="desired_username" name="desired_username" required autocomplete="off" />
+  <label class="field-label" for="username">Your Username [letters &amp; numbers only]</label>
+  <input id="username" name="username" type="text" autocomplete="username" required>
 
-    <label class="field-label" for="email">Your Email Address [for login delivery]</label>
-    <input type="email" id="email" name="email" required autocomplete="email" />
+  <label class="field-label" for="email">Your Email Address [for login delivery]</label>
+  <input id="email" name="email" type="email" autocomplete="email" required>
 
-    <label class="field-label" for="txid">Transaction Hash [TXID]</label>
-    <input type="text" id="txid" name="txid" required autocomplete="off" />
+  <label class="field-label" for="txid">Transaction Hash [TXID]</label>
+  <input id="txid" name="txid" type="text" autocomplete="off" required>
 
-    <button type="submit" class="btn-primary">✅ Submit Payment for Activation</button>
-  </form>
+  <button class="btn-primary" type="submit">✅ Submit Payment for Activation</button>
+</form>
+
+<hr class="divider">
+
+<p class="disclaimer-text">
+  ⚠ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool designed for MetaTrader 5 and cTrader, and does not constitute financial, investment, or trading advice. Trading leveraged foreign exchange pairs [GBPUSD] and commodities [Gold / XAUUSD] carries a high level of risk and may not be suitable for all investors. Past backtest or simulated performance is not indicative of future results. You are solely responsible for your account configuration, risk per trade settings, and capital management—always test on a Demo account first and never trade with money you cannot afford to lose.
+</p>
+
+{% if flash_ok %}
+<div class="modal-backdrop open" id="paySuccessModal" aria-hidden="false">
+  <div class="modal-box pay-modal-box" role="dialog" aria-modal="true">
+    <h3>License Submitted</h3>
+    <p>{{ flash_ok }}</p>
+    <button type="button" class="btn-primary" data-close>OK</button>
+  </div>
 </div>
+{% endif %}
 
-<hr class="divider" />
+<script>
+(function () {
+  var copyBtn = document.getElementById("copyWalletBtn");
+  var addrEl = document.getElementById("walletAddr");
+  if (copyBtn && addrEl) {
+    copyBtn.addEventListener("click", function () {
+      var text = addrEl.textContent.trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+      }
+      copyBtn.textContent = "✅ Copied";
+      setTimeout(function () { copyBtn.textContent = "📋 Copy"; }, 1600);
+    });
+  }
 
-<p class="disclaimer-text">⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool designed for MetaTrader 5 and cTrader, and does not constitute financial, investment, or trading advice. Trading leveraged foreign exchange pairs [GBPUSD] and commodities [Gold / XAUUSD] carries a high level of risk and may not be suitable for all investors. Past backtest or simulated performance is not indicative of future results. You are solely responsible for your account configuration, risk per trade settings, and capital management—always test on a Demo account first and never trade with money you cannot afford to lose.</p>
+  var modal = document.getElementById("paySuccessModal");
+  if (modal) {
+    var okBtn = modal.querySelector("[data-close]");
+    if (okBtn) {
+      okBtn.addEventListener("click", function () {
+        modal.classList.remove("open");
+        modal.setAttribute("aria-hidden", "true");
+      });
+    }
+  }
+})();
+</script>
 {% endblock %}
