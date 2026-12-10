@@ -14,9 +14,18 @@
   {% block page_css %}{% endblock %}
   
   <style>
-  html, body {
+  html {
+    overflow: hidden !important;
+    height: 100% !important;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  body {
     margin: 0;
+    height: 100% !important;
+    overflow-y: auto !important;
     overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: none !important;
     -ms-overflow-style: none !important;
     touch-action: pan-x pan-y !important;
