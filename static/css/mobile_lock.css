@@ -3,17 +3,19 @@ body {
   scrollbar-width: none;
   -ms-overflow-style: none;
   touch-action: pan-x pan-y;
+  overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
 
-* {
+*,
+*::before,
+*::after {
   scrollbar-width: none;
   -ms-overflow-style: none;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-  touch-action: pan-x pan-y;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
 }
 
 *::-webkit-scrollbar {
@@ -25,14 +27,13 @@ body {
 input,
 textarea,
 select {
-  -webkit-user-select: text;
-  user-select: text;
-  font-size: 16px;
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  font-size: 16px !important;
 }
 
 img {
   -webkit-user-drag: none;
-  user-drag: none;
   pointer-events: none;
 }
 
