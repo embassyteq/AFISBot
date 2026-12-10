@@ -28,7 +28,6 @@ class SymbolSpec:
     quote_asset_id: int
     trading_mode: int
 
-
 class CTraderOpenAPIExecutor:
     ALIASES = {
         "GBPUSD": ("GBPUSD",),
@@ -67,12 +66,21 @@ class CTraderOpenAPIExecutor:
         self.client = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
 
         self._lock = threading.RLock()
-        self.authenticated = False
+        self.app_authed = False
+        self.token_authed = False
         self.account_authed = False
+        self.authenticated = False
+        self._allowed_accounts: Dict[int, bool] = {}
+        self._auth_stage_error: Optional[str] = None
         self.last_error: Optional[str] = None
+
         self.equity = 0.0
         self.money_digits = 2
         self.deposit_asset_id: Optional[int] = None
+        self.current_spread_points: Dict[str, int] = {
+            "GBPUSD": 15,
+            "XAUUSD": 25,
+        }
 
         self._assets_by_id: Dict[int, str] = {}
         self._light_symbols: List[object] = []
@@ -108,13 +116,20 @@ class CTraderOpenAPIExecutor:
         else:
             self._send_now(req, client_msg_id)
 
-    def start(self) -> bool:
+    def _reset_auth_state(self, clear_specs: bool = False) -> None:
         with self._lock:
-            self.authenticated = False
+            self.app_authed = False
+            self.token_authed = False
             self.account_authed = False
+            self.authenticated = False
+            self._allowed_accounts.clear()
+            self._auth_stage_error = None
             self.last_error = None
-            self.specs.clear()
+            if clear_specs:
+                self.specs.clear()
 
+    def start(self) -> bool:
+        self._reset_auth_state(clear_specs=True)
         self.client.setConnectedCallback(self._on_connected)
         self.client.setDisconnectedCallback(self._on_disconnected)
         self.client.setMessageReceivedCallback(self._on_message)
@@ -132,10 +147,53 @@ class CTraderOpenAPIExecutor:
                 and self.deposit_asset_id is not None
             ):
                 return True
-            if self.last_error:
+            if self._auth_stage_error or self.last_error:
                 return False
             time.sleep(0.5)
         return False
+
+    def ensure_connected(self) -> bool:
+        if self.account_authed and self.authenticated:
+            return True
+        return self.start()
+
+    def validate_credentials(self, timeout: float = 15.0) -> dict:
+        if not self.client_id.strip() or not self.client_secret.strip():
+            return {"ok": False, "stage": "app", "error": "Missing app keys"}
+        if not self.access_token.strip() or self.account_id <= 0:
+            return {"ok": False, "stage": "token", "error": "Bad token/id"}
+
+        self._reset_auth_state(clear_specs=False)
+        self.client.setConnectedCallback(self._on_connected)
+        self.client.setDisconnectedCallback(self._on_disconnected)
+        self.client.setMessageReceivedCallback(self._on_message)
+
+        if not reactor.running:
+            threading.Thread(target=self._run_reactor, daemon=True).start()
+        else:
+            reactor.callFromThread(self.client.startService)
+
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self._lock:
+                if self.account_authed:
+                    return {"ok": True, "stage": "account", "error": None}
+                err = self._auth_stage_error or self.last_error
+            if err:
+                stage = (
+                    "app"
+                    if not self.app_authed
+                    else ("token" if not self.token_authed else "account")
+                )
+                return {"ok": False, "stage": stage, "error": err}
+            time.sleep(0.25)
+
+        stage = (
+            "app"
+            if not self.app_authed
+            else ("token" if not self.token_authed else "account")
+        )
+        return {"ok": False, "stage": stage, "error": "Validation timeout"}
 
     def _run_reactor(self):
         self.client.startService()
@@ -151,8 +209,10 @@ class CTraderOpenAPIExecutor:
 
     def _on_disconnected(self, client, reason):
         with self._lock:
-            self.authenticated = False
+            self.app_authed = False
+            self.token_authed = False
             self.account_authed = False
+            self.authenticated = False
         logging.warning(f"Disconnected from cTrader: {reason}")
 
     @staticmethod
@@ -220,6 +280,15 @@ class CTraderOpenAPIExecutor:
             req.ctidTraderAccountId = self.account_id
             self.client.send(req)
 
+    def refresh_account_and_positions(self):
+        t_req = ProtoOATraderReq()
+        t_req.ctidTraderAccountId = self.account_id
+        self._safe_send(t_req)
+
+        r_req = ProtoOAReconcileReq()
+        r_req.ctidTraderAccountId = self.account_id
+        self._safe_send(r_req)
+
     def _maybe_fetch_full_specs(self):
         if (
             not self._assets_by_id
@@ -274,6 +343,26 @@ class CTraderOpenAPIExecutor:
             self.last_error = err
 
         elif isinstance(payload, ProtoOAApplicationAuthRes):
+            with self._lock:
+                self.app_authed = True
+            req = ProtoOAGetAccountListByAccessTokenReq()
+            req.accessToken = self.access_token
+            self.client.send(req)
+
+        elif isinstance(payload, ProtoOAGetAccountListByAccessTokenRes):
+            allowed = {
+                int(a.ctidTraderAccountId): bool(getattr(a, "isLive", False))
+                for a in payload.ctidTraderAccount
+            }
+            with self._lock:
+                self.token_authed = True
+                self._allowed_accounts = allowed
+            if self.account_id not in allowed:
+                self._auth_stage_error = "account_id not linked to token"
+                return
+            if allowed[self.account_id] != self.is_live:
+                self._auth_stage_error = "demo/live mode mismatch"
+                return
             req = ProtoOAAccountAuthReq()
             req.ctidTraderAccountId = self.account_id
             req.accessToken = self.access_token
@@ -342,11 +431,19 @@ class CTraderOpenAPIExecutor:
                     self._conv_ask = payload.ask / 100000.0
                 return
             canonical = self._id_to_canonical.get(sid)
-            if canonical:
-                if payload.HasField("bid"):
-                    self._latest_bid[canonical] = payload.bid / 100000.0
-                if payload.HasField("ask"):
-                    self._latest_ask[canonical] = payload.ask / 100000.0
+            if not canonical:
+                return
+            if payload.HasField("bid"):
+                self._latest_bid[canonical] = payload.bid / 100000.0
+            if payload.HasField("ask"):
+                self._latest_ask[canonical] = payload.ask / 100000.0
+            bid = self._latest_bid.get(canonical)
+            ask = self._latest_ask.get(canonical)
+            spec = self.specs.get(canonical)
+            if bid and ask and ask >= bid and spec:
+                self.current_spread_points[canonical] = int(
+                    round((ask - bid) * (10 ** spec.digits))
+                )
 
     def _resolve_pending_order(self, msg_id: str, result: dict) -> None:
         target = msg_id if msg_id in self._pending_orders else None
@@ -493,7 +590,9 @@ class CTraderOpenAPIExecutor:
             return df
         return df.iloc[:-1].tail(count)
 
-    def trail_breakeven_positions(self) -> None:
+    def trail_breakeven_positions(
+        self, current_prices: Optional[Dict[str, float]] = None
+    ) -> None:
         with self._lock:
             snapshot = list(self.open_positions)
 
@@ -503,7 +602,13 @@ class CTraderOpenAPIExecutor:
                 spec = self.specs.get(sym)
                 bid = self._latest_bid.get(sym)
                 ask = self._latest_ask.get(sym)
-            if not spec or not bid or not ask:
+            if not spec:
+                continue
+
+            fallback = (current_prices or {}).get(sym)
+            buy_px = bid or fallback
+            sell_px = ask or fallback
+            if not buy_px or not sell_px:
                 continue
 
             entry, sl, tp = pos["entry"], pos["sl"], pos["tp"]
@@ -515,11 +620,11 @@ class CTraderOpenAPIExecutor:
             be = round(entry + (pad if direction == "BUY" else -pad), spec.digits)
             if direction == "BUY":
                 risk_d = entry - sl
-                if risk_d <= 0 or bid < entry + 1.5 * risk_d or sl >= be:
+                if risk_d <= 0 or buy_px < entry + 1.5 * risk_d or sl >= be:
                     continue
             else:
                 risk_d = sl - entry
-                if risk_d <= 0 or ask > entry - 1.5 * risk_d or sl <= be:
+                if risk_d <= 0 or sell_px > entry - 1.5 * risk_d or sl <= be:
                     continue
 
             req = ProtoOAAmendPositionSLTPReq()
@@ -539,6 +644,7 @@ class CTraderOpenAPIExecutor:
         stop_loss: float,
         take_profit: float,
         risk_pct: float = 1.0,
+        entry_price: Optional[float] = None,
     ) -> dict:
         with self._lock:
             spec = self.specs.get(symbol)
@@ -596,6 +702,6 @@ class CTraderOpenAPIExecutor:
                 "ticket": res["ticket"],
                 "lots": round(vol_cents / spec.lot_size, 4),
                 "volume": vol_cents,
-                "entry": res.get("entry") or ref,
+                "entry": res.get("entry") or entry_price or ref,
             }
         return {"ok": False, "error": res.get("error", "Order timeout")}
