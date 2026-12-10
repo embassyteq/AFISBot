@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#000000" />
   <title>{{ title or "AFISBot" }}</title>
   <link rel="manifest" href="/manifest.json" />
@@ -78,109 +78,112 @@
     display: flex !important;
   }
   </style>
+
   <link rel="stylesheet" href="{{ url_for('
+  
   <script src="/static/js/theme.js?v=2" defer></script>
   <script src="/static/js/app.js?v=2" defer></script>
-  <script>
-  (function () {
-    var POPUP_SEL = ".modal, .popup, .dialog-backdrop, [data-modal], [role='dialog']";
-    var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
 
-    function isVisible(el) {
-      if (!el || el.hidden) return false;
-      var cs = getComputedStyle(el);
-      return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
-    }
+<script>
+(function () {
+  var POPUP_SEL = ".modal, .popup, .dialog-backdrop, [data-modal], [role='dialog']";
+  var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
 
-    function closePopup(el) {
-      if (!el) return;
-      if (el.tagName === "DIALOG" && el.open && el.close) { el.close(); return; }
+  function isVisible(el) {
+    if (!el || el.hidden) return false;
+    var cs = getComputedStyle(el);
+    return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
+  }
 
-      var closeBtn = el.querySelector(CLOSE_SEL);
-      if (closeBtn) { closeBtn.click(); return; }
+  function closePopup(el) {
+    if (!el) return;
+    if (el.tagName === "DIALOG" && el.open && el.close) { el.close(); return; }
 
-      var hadOpenClass = /\b(open|show|active|is-open)\b/.test(el.className || "");
-      if (hadOpenClass) {
-        el.classList.remove("open", "show", "active", "is-open");
-        el.style.removeProperty("display");
-      } else if (el.style.display && el.style.display !== "none") {
-        el.style.display = "none";
-      } else {
-        el.hidden = true;
-      }
-      el.setAttribute("aria-hidden", "true");
-    }
+    var closeBtn = el.querySelector(CLOSE_SEL);
+    if (closeBtn) { closeBtn.click(); return; }
 
-    function findBackdrop(el) {
-      if (el.matches(POPUP_SEL)) return el;
-      var cs = getComputedStyle(el);
-      var full = el.offsetWidth >= innerWidth - 4 && el.offsetHeight >= innerHeight - 4;
-      return cs.position === "fixed" && full && el.id !== "mobile-only-gate" ? el : null;
-    }
-
-    document.addEventListener("click", function (e) {
-      var t = e.target;
-      if (t.closest(CLOSE_SEL)) return;
-
-      var backdrop = findBackdrop(t);
-      if (backdrop && isVisible(backdrop)) { closePopup(backdrop); return; }
-
-      if (t.tagName === "DIALOG" && t.open) {
-        var r = t.getBoundingClientRect();
-        var inside = e.clientX >= r.left && e.clientX <= r.right &&
-                     e.clientY >= r.top && e.clientY <= r.bottom;
-        if (!inside) t.close();
-      }
-    });
-  })();
-  </script>
-  
-  <script>
-  (function () {
-    function hideModal(el) {
-      if (!el) return;
-      if (el.tagName === "DIALOG" && el.open && el.close) {
-        el.close();
-        return;
-      }
-      el.hidden = true;
+    var hadOpenClass = /\b(open|show|active|is-open)\b/.test(el.className || "");
+    if (hadOpenClass) {
       el.classList.remove("open", "show", "active", "is-open");
-      el.setAttribute("aria-hidden", "true");
+      el.style.removeProperty("display");
+    } else if (el.style.display && el.style.display !== "none") {
+      el.style.display = "none";
+    } else {
+      el.hidden = true;
+    }
+    el.setAttribute("aria-hidden", "true");
+  }
+
+  function findBackdrop(el) {
+    if (el.matches(POPUP_SEL)) return el;
+    var cs = getComputedStyle(el);
+    var full = el.offsetWidth >= innerWidth - 4 && el.offsetHeight >= innerHeight - 4;
+    return cs.position === "fixed" && full && el.id !== "mobile-only-gate" ? el : null;
+  }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (t.closest(CLOSE_SEL)) return;
+
+    var backdrop = findBackdrop(t);
+    if (backdrop && isVisible(backdrop)) { closePopup(backdrop); return; }
+
+    if (t.tagName === "DIALOG" && t.open) {
+      var r = t.getBoundingClientRect();
+      var inside = e.clientX >= r.left && e.clientX <= r.right &&
+                   e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!inside) t.close();
+    }
+  });
+})();
+</script>
+  
+<script>
+(function () {
+  function hideModal(el) {
+    if (!el) return;
+    if (el.tagName === "DIALOG" && el.open && el.close) {
+      el.close();
+      return;
+    }
+    el.hidden = true;
+    el.classList.remove("open", "show", "active", "is-open");
+    el.setAttribute("aria-hidden", "true");
+  }
+
+  document.addEventListener("click", function (e) {
+    var target = e.target;
+
+    if (target.matches(".modal, .popup, .dialog-backdrop, [data-modal]")) {
+      hideModal(target);
     }
 
-    document.addEventListener("click", function (e) {
-      var target = e.target;
+    if (target.tagName === "DIALOG" && target.open) {
+      var r = target.getBoundingClientRect();
+      var inside =
+        e.clientX >= r.left && e.clientX <= r.right &&
+        e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!inside) target.close();
+    }
 
-      if (target.matches(".modal, .popup, .dialog-backdrop, [data-modal]")) {
-        hideModal(target);
-      }
+    var sb = document.getElementById("profile-sidebar");
+    var openBtn = document.getElementById("sidebar-open");
+    if (sb && !sb.contains(target) && !(openBtn && openBtn.contains(target))) {
+      sb.classList.remove("open", "show", "active", "is-open");
+    }
 
-      if (target.tagName === "DIALOG" && target.open) {
-        var r = target.getBoundingClientRect();
-        var inside =
-          e.clientX >= r.left && e.clientX <= r.right &&
-          e.clientY >= r.top && e.clientY <= r.bottom;
-        if (!inside) target.close();
-      }
-
-      var sb = document.getElementById("profile-sidebar");
-      var openBtn = document.getElementById("sidebar-open");
-      if (sb && !sb.contains(target) && !(openBtn && openBtn.contains(target))) {
-        sb.classList.remove("open", "show", "active", "is-open");
-      }
-
-      document.querySelectorAll("details[open]").forEach(function (d) {
-        if (!d.contains(target)) d.removeAttribute("open");
-      });
+    document.querySelectorAll("details[open]").forEach(function (d) {
+      if (!d.contains(target)) d.removeAttribute("open");
     });
+  });
 
-    document.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape") return;
-      document.querySelectorAll(".modal, .popup, [data-modal]").forEach(hideModal);
-      document.querySelectorAll("dialog[open]").forEach(hideModal);
-    });
-  })();
-  </script>
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    document.querySelectorAll(".modal, .popup, [data-modal]").forEach(hideModal);
+    document.querySelectorAll("dialog[open]").forEach(hideModal);
+  });
+})();
+</script>
 </head>
   
 <body>
