@@ -2,14 +2,14 @@
 
 {% block page_css %}
 <link rel="stylesheet" href="/static/css/history_admin.css">
-<link rel="stylesheet" href="/static/css/settings.css?v=9">
+<link rel="stylesheet" href="/static/css/settings.css?v=11">
 {% endblock %}
 
 {% block content %}
 <section class="settings-wrap">
   {% if flash %}<p class="settings-flash">{{ flash }}</p>{% endif %}
 
-  <form class="settings-card" method="post" action="/admin/settings/billing">
+  <form class="settings-card js-pin-form" method="post" action="/admin/settings/billing">
     <h2>💎 License Price &amp; Wallet</h2>
     <label for="license_price_usd">New License Price (USD)</label>
     <input id="license_price_usd" name="license_price_usd" type="number" step="0.01" value="{{ cfg.license_price_usd }}" required>
@@ -23,13 +23,11 @@
     <label for="wallet_address">Wallet Address</label>
     <input id="wallet_address" name="wallet_address" type="text" value="{{ cfg.wallet_address }}" required>
 
-    <label for="billing_pin">Admin PIN</label>
-    <input id="billing_pin" name="admin_pin" type="password" inputmode="numeric" autocomplete="off" required>
-
+    <input type="hidden" name="admin_pin" value="">
     <button class="settings-btn" type="submit">💾 Save Price &amp; Wallet</button>
   </form>
 
-  <form class="settings-card" method="post" action="/admin/settings/email">
+  <form class="settings-card js-pin-form" method="post" action="/admin/settings/email">
     <h2>📧 Email License Users</h2>
     <label for="target">Recipient</label>
     <select id="target" name="target">
@@ -45,12 +43,63 @@
     <label for="body">Message</label>
     <textarea id="body" name="body" rows="5" required></textarea>
 
-    <label for="email_pin">Admin PIN</label>
-    <input id="email_pin" name="admin_pin" type="password" inputmode="numeric" autocomplete="off" required>
-
+    <input type="hidden" name="admin_pin" value="">
     <button class="settings-btn" type="submit">📨 Send Email</button>
   </form>
 </section>
 
 <a class="btn-secondary settings-back" href="/admin">← Back to Admin</a>
+
+<div class="modal-backdrop" id="settingsPinModal" aria-hidden="true">
+  <div class="modal-box settings-pin-box">
+    <div class="settings-pin-head">
+      <strong>🔐 Confirm Admin PIN</strong>
+      <button type="button" class="settings-pin-close" aria-label="Close">✕</button>
+    </div>
+    <label for="modal_admin_pin">Admin PIN</label>
+    <input id="modal_admin_pin" type="password" inputmode="numeric" autocomplete="off">
+    <button type="button" class="settings-btn" id="confirmPinSubmit">Confirm</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var modal = document.getElementById("settingsPinModal");
+  var pinInput = document.getElementById("modal_admin_pin");
+  var confirmBtn = document.getElementById("confirmPinSubmit");
+  var closeBtn = modal.querySelector(".settings-pin-close");
+  var pendingForm = null;
+
+  function closePinModal() {
+    modal.classList.remove("open");
+    modal.setAttribute("aria-hidden", "true");
+    pinInput.value = "";
+    pendingForm = null;
+  }
+
+  document.querySelectorAll(".js-pin-form").forEach(function (form) {
+    form.addEventListener("submit", function (e) {
+      if (form.dataset.pinReady === "1") { form.dataset.pinReady = ""; return; }
+      e.preventDefault();
+      pendingForm = form;
+      modal.classList.add("open");
+      modal.setAttribute("aria-hidden", "false");
+      pinInput.value = "";
+      setTimeout(function () { pinInput.focus(); }, 40);
+    });
+  });
+
+  closeBtn.addEventListener("click", closePinModal);
+  confirmBtn.addEventListener("click", function () {
+    if (!pendingForm) return;
+    var pin = pinInput.value.trim();
+    if (!pin) { pinInput.focus(); return; }
+    pendingForm.querySelector("input[name='admin_pin']").value = pin;
+    pendingForm.dataset.pinReady = "1";
+    var targetForm = pendingForm;
+    closePinModal();
+    targetForm.submit();
+  });
+})();
+</script>
 {% endblock %}
