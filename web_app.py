@@ -33,7 +33,7 @@ async def serve_manifest():
         "start_url": "/",
         "display": "standalone",
         "background_color": "#000000",
-        "theme_color": "#8B1A2B",
+        "theme_color": "#960116",
         "icons": [{"src": "/assets/afisbot.png", "sizes": "400x400", "type": "image/png"}],
     })
 
