@@ -14,7 +14,18 @@
   {% block page_css %}{% endblock %}
   
   <style>
-  html, body {
+  html {
+    overflow: hidden !important;
+    height: 100% !important;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  body {
+    margin: 0;
+    height: 100% !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: none !important;
     -ms-overflow-style: none !important;
     touch-action: pan-x pan-y !important;
@@ -29,10 +40,15 @@
     user-select: none !important;
     -webkit-touch-callout: none !important;
   }
-  *::-webkit-scrollbar {
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar,
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-thumb {
     display: none !important;
     width: 0 !important;
     height: 0 !important;
+    background: transparent !important;
   }
   input, textarea, select {
     -webkit-user-select: text !important;
@@ -61,7 +77,7 @@
   body.desktop-blocked #mobile-only-gate {
     display: flex !important;
   }
-</style>
+  </style>
 
   <script src="/static/js/theme.js?v=2" defer></script>
   <script src="/static/js/app.js?v=2" defer></script>
