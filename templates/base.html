@@ -80,15 +80,21 @@
   </style>
 
   <style>
-  .modal, .popup, .dialog-backdrop, [data-modal], [role="dialog"], dialog {
+  .modal, .popup, .dialog-backdrop, [data-modal], [role="dialog"] {
+    position: fixed;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
     transition: opacity 200ms ease, visibility 200ms ease;
   }
   .modal > *, .popup > *, .dialog-backdrop > *, [data-modal] > * {
     transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
   }
   dialog[open] {
+    position: fixed;
+    margin: auto;
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: scale(1);
     transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
   }
   dialog::backdrop {
@@ -101,10 +107,10 @@
     }
     .modal > *, .popup > *, .dialog-backdrop > *, [data-modal] > * {
       opacity: 0;
-      transform: translateY(14px) scale(0.97);
+      transform: scale(0.97);
     }
     dialog[open] {
-      transform: translateY(14px) scale(0.97);
+      transform: scale(0.97);
     }
     dialog::backdrop {
       background: rgba(5, 8, 15, 0);
@@ -115,10 +121,7 @@
     will-change: transform;
   }
   main {
-    animation: afisFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  details[open] > *:not(summary) {
-    animation: afisFadeUp 200ms ease both;
+    animation: afisFadeIn 220ms ease;
   }
   button, a {
     transition: transform 120ms ease, opacity 140ms ease;
@@ -126,17 +129,11 @@
   button:active, a:active {
     transform: scale(0.97);
   }
-  @keyframes afisFadeUp {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
+  @keyframes afisFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      animation-duration: 1ms !important;
-      transition-duration: 1ms !important;
-    }
-  }
-</style>
+ </style>
   
   <script src="/static/js/theme.js?v=2" defer></script>
   <script src="/static/js/app.js?v=2" defer></script>
