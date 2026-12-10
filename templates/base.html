@@ -141,6 +141,52 @@
   window.addEventListener("orientationchange", syncGate);
 })();
 </script>
+<script>
+(function () {
+  function hideModal(el) {
+    if (!el) return;
+    if (el.tagName === "DIALOG" && el.open && el.close) {
+      el.close();
+      return;
+    }
+    el.hidden = true;
+    el.classList.remove("open", "show", "active", "is-open");
+    el.setAttribute("aria-hidden", "true");
+  }
+
+  document.addEventListener("click", function (e) {
+    var target = e.target;
+
+    if (target.matches(".modal, .popup, .dialog-backdrop, [data-modal]")) {
+      hideModal(target);
+    }
+
+    if (target.tagName === "DIALOG" && target.open) {
+      var r = target.getBoundingClientRect();
+      var inside =
+        e.clientX >= r.left && e.clientX <= r.right &&
+        e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!inside) target.close();
+    }
+
+    var sb = document.getElementById("profile-sidebar");
+    var openBtn = document.getElementById("sidebar-open");
+    if (sb && !sb.contains(target) && !(openBtn && openBtn.contains(target))) {
+      sb.classList.remove("open", "show", "active", "is-open");
+    }
+
+    document.querySelectorAll("details[open]").forEach(function (d) {
+      if (!d.contains(target)) d.removeAttribute("open");
+    });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    document.querySelectorAll(".modal, .popup, [data-modal]").forEach(hideModal);
+    document.querySelectorAll("dialog[open]").forEach(hideModal);
+  });
+})();
+</script>
 </head>
   
 <body>
