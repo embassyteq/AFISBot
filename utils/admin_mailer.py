@@ -1,15 +1,7 @@
 import json
-import os
-import smtplib
 import urllib.request
-from email.message import EmailMessage
 from utils.app_settings import _sb_headers
-
-
-def _smtp_creds() -> tuple[str, str]:
-    user = (os.getenv("SMTP_EMAIL") or os.getenv("GMAIL_USER") or "").strip()
-    pwd = (os.getenv("SMTP_PASSWORD") or os.getenv("GMAIL_APP_PASSWORD") or "").strip()
-    return user, pwd
+from utils.sec_pay_sms import _smtp_env, send_afis_email
 
 
 def list_license_users() -> list[dict[str, str]]:
@@ -39,18 +31,12 @@ def list_license_users() -> list[dict[str, str]]:
 
 
 def send_license_email(recipients: list[str], subject: str, body: str) -> int:
-    sender, password = _smtp_creds()
-    if not sender or not password:
-        raise RuntimeError("Missing SMTP_EMAIL / SMTP_PASSWORD")
+    smtp_user, smtp_pass = _smtp_env()
+    if not smtp_user or not smtp_pass:
+        raise RuntimeError("Missing SMTP_EMAIL / SMTP_APP_PASSWORD in Railway variables.")
     sent = 0
-    with smtplib.SMTP_SSL("https://gmail.com", 465, timeout=15) as smtp:
-        smtp.login(sender, password)
-        for to_addr in recipients:
-            msg = EmailMessage()
-            msg["From"] = sender
-            msg["To"] = to_addr
-            msg["Subject"] = subject
-            msg.set_content(body)
-            smtp.send_message(msg)
+    for to_addr in recipients:
+        ok, _ = send_afis_email(to_addr, subject, body)
+        if ok:
             sent += 1
     return sent
