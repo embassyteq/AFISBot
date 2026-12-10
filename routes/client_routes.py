@@ -1,6 +1,4 @@
-import asyncio
 from datetime import datetime, timezone
-from urllib.parse import quote_plus
 import pandas as pd
 import yfinance as yf
 from fastapi import APIRouter, Request, Form
@@ -16,7 +14,6 @@ from routes.shared import (
 from utils.time_zone import format_local_dt, get_user_timezone
 from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
 from ai.setup_classifier import AFISShadowClassifier
-from execution.ctrader_executor import CTraderOpenAPIExecutor
 
 router = APIRouter()
 
@@ -102,7 +99,6 @@ async def dashboard_page(
     )
     return templates.TemplateResponse("dashboard.html", ctx)
 
-
 @router.get("/expired", response_class=HTMLResponse)
 async def expired_page(request: Request):
     user = get_current_user(request)
@@ -141,7 +137,6 @@ async def toggle_engine(request: Request, bot_running: str = Form("1")):
         )
     return RedirectResponse(url="/dashboard", status_code=303)
 
-
 @router.post("/dashboard/risk")
 async def save_risk(
     request: Request,
@@ -173,19 +168,6 @@ async def save_risk(
         )
     return RedirectResponse(url="/dashboard?ok=Settings+Updated", status_code=303)
 
-def _verify_ctrader(
-    cid: str, csec: str, tok: str, acc: str, is_live: bool
-) -> tuple[bool, str]:
-    if not cid or not csec or not tok or not acc:
-        return False, "Fill in all cTrader fields"
-    res = CTraderOpenAPIExecutor(
-        cid, csec, tok, int(acc), is_live=is_live
-    ).validate_credentials()
-    if not res["ok"]:
-        return False, f"{res['stage']}: {res['error']}"
-    return True, ""
-
-
 @router.post("/dashboard/broker")
 async def save_broker(
     request: Request,
@@ -205,18 +187,14 @@ async def save_broker(
     acc_clean = ctrader_account_id.replace(" ", "").strip()
     is_live = ctrader_is_live == "1"
 
+    if not cid or not csec or not tok or not acc_clean:
+        return RedirectResponse(
+            url="/dashboard?warn=Fill+in+all+cTrader+fields",
+            status_code=303,
+        )
     if not acc_clean.isdigit():
         return RedirectResponse(
             url="/dashboard?warn=Account+ID+must+be+numeric",
-            status_code=303,
-        )
-
-    ok, err = await asyncio.to_thread(
-        _verify_ctrader, cid, csec, tok, acc_clean, is_live
-    )
-    if not ok:
-        return RedirectResponse(
-            url=f"/dashboard?warn={quote_plus(err)}",
             status_code=303,
         )
 
@@ -232,10 +210,9 @@ async def save_broker(
         is_owner=bool(user.get("is_owner", False)),
     )
     return RedirectResponse(
-        url="/dashboard?ok=cTrader+verified+and+saved",
+        url="/dashboard?ok=Keys+saved+for+worker+check",
         status_code=303,
     )
-
 
 @router.post("/dashboard/telegram")
 async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
