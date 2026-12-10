@@ -226,12 +226,7 @@ def run_ctrader_cloud_loop():
             if not cloud.is_connected():
                 cloud = AFISCloudSync()
 
-            scan_public_market_signals(cloud, ai_shadow, telegram_sent_cache)
             active_users = load_active_ctrader_accounts(cloud)
-            if not active_users:
-                time.sleep(60)
-                continue
-
             all_open_tickets = set()
             merged_pnl_map = {}
 
@@ -239,9 +234,6 @@ def run_ctrader_cloud_loop():
                 uname = u["username"]
                 is_own = bool(u.get("is_owner", False))
                 user_cfg = cloud.get_user_settings(uname)
-                if not user_cfg.get("bot_running", True):
-                    continue
-
                 chat_id = str(
                     u.get("telegram_chat_id") or (admin_chat if is_own else "")
                 ).strip()
@@ -279,13 +271,17 @@ def run_ctrader_cloud_loop():
                     else:
                         err = ex._auth_stage_error or ex.last_error or "invalid"
                         ex.disconnect()
-                        cloud.update_user_settings(
-                            uname, {"ctrader_access_token": ""}, is_own
-                        )
+                        if cloud.client:
+                            cloud.client.table("afis_users").update(
+                                {"ctrader_access_token": ""}
+                            ).eq("username", uname).execute()
                         logging.warning(
                             f"Rejected bad keys {acc_key} [{uname}]: {err}"
                         )
                         continue
+
+                if not user_cfg.get("bot_running", True):
+                    continue
 
                 ex = executors[acc_key]
                 if not ex.ensure_connected():
@@ -389,6 +385,7 @@ def run_ctrader_cloud_loop():
                 if latest_prices and ex.open_positions:
                     ex.trail_breakeven_positions(latest_prices)
 
+            scan_public_market_signals(cloud, ai_shadow, telegram_sent_cache)
             sync_closed_ctrader_trades(cloud, all_open_tickets, merged_pnl_map)
             time.sleep(60)
         except Exception as loop_err:
