@@ -1,50 +1,48 @@
-{% extends "base.html" %}
+@router.post("/admin/settings/billing")
+async def update_billing(
+    request: Request,
+    license_price_usd: float = Form(...),
+    renew_price_usd: float = Form(...),
+    wallet_address: str = Form(...),
+    wallet_network: str = Form("TRC20"),
+    admin_pin: str = Form(...),
+):
+    user = _require_owner(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    if not _valid_pin(admin_pin):
+        return RedirectResponse("/admin/settings?msg=Invalid+Admin+PIN", status_code=303)
+    save_billing_settings({
+        "license_price_usd": round(max(license_price_usd, 1.0), 2),
+        "renew_price_usd": round(max(renew_price_usd, 1.0), 2),
+        "wallet_address": wallet_address.strip(),
+        "wallet_network": wallet_network.strip() or "TRC20",
+    })
+    log_admin_action(user["username"], "UPDATED_BILLING_SETTINGS", "system", f"New=${license_price_usd:.2f} Renew=${renew_price_usd:.2f}")
+    return RedirectResponse("/admin/settings?msg=Billing+saved", status_code=303)
 
-{% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css">
-<link rel="stylesheet" href="/static/css/settings.css?v=8">
-{% endblock %}
 
-{% block content %}
-<section class="settings-wrap">
-  {% if flash %}<p class="settings-flash">{{ flash }}</p>{% endif %}
-
-  <form class="settings-card" method="post" action="/admin/settings/billing">
-    <h2>💎 License Price &amp; Wallet</h2>
-    <label for="license_price_usd">New License Price (USD)</label>
-    <input id="license_price_usd" name="license_price_usd" type="number" step="0.01" value="{{ cfg.license_price_usd }}" required>
-
-    <label for="renew_price_usd">Renewal Price (USD)</label>
-    <input id="renew_price_usd" name="renew_price_usd" type="number" step="0.01" value="{{ cfg.renew_price_usd }}" required>
-
-    <label for="wallet_network">Network</label>
-    <input id="wallet_network" name="wallet_network" type="text" value="{{ cfg.wallet_network }}" required>
-
-    <label for="wallet_address">Wallet Address</label>
-    <input id="wallet_address" name="wallet_address" type="text" value="{{ cfg.wallet_address }}" required>
-
-    <button class="btn-danger" type="submit">💾 Save Price &amp; Wallet</button>
-  </form>
-
-  <form class="settings-card" method="post" action="/admin/settings/email">
-    <h3>📧 Email License Users</h3>
-    <label for="target">Recipient</label>
-    <select id="target" name="target">
-      <option value="all">All Licensed Users [{{ recipients|length }}]</option>
-      {% for u in recipients %}
-      <option value="{{ u.email }}">{{ u.username }} ({{ u.email or 'no email' }})</option>
-      {% endfor %}
-    </select>
-
-    <label for="subject">Subject</label>
-    <input id="subject" name="subject" type="text" required>
-
-    <label for="body">Message</label>
-    <textarea id="body" name="body" rows="5" required></textarea>
-
-    <button class="btn-danger" type="submit">📨 Send Email</button>
-  </form>
-</section>
-
-<a class="btn-secondary settings-back" href="/admin">← Back to Admin</a>
-{% endblock %}
+@router.post("/admin/settings/email")
+async def email_users(
+    request: Request,
+    target: str = Form("all"),
+    subject: str = Form(...),
+    body: str = Form(...),
+    admin_pin: str = Form(...),
+):
+    user = _require_owner(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    if not _valid_pin(admin_pin):
+        return RedirectResponse("/admin/settings?msg=Invalid+Admin+PIN", status_code=303)
+    users = list_license_users()
+    emails = (
+        sorted({u["email"] for u in users if u["email"]})
+        if target == "all"
+        else ([target.strip()] if target.strip() else [])
+    )
+    if not emails:
+        return RedirectResponse("/admin/settings?msg=Selected+user+has+no+email", status_code=303)
+    count = send_license_email(emails, subject.strip(), body.strip())
+    log_admin_action(user["username"], "SENT_ADMIN_EMAIL", target if target != "all" else "all_users", f"Sent={count} | {subject.strip()[:40]}")
+    return RedirectResponse(f"/admin/settings?msg=Sent+to+{count}+user(s)", status_code=303)
