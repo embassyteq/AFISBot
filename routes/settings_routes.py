@@ -1,19 +1,25 @@
 import os
+import traceback
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 from routes.shared import templates
 from utils.admin_mailer import list_license_users, send_license_email
 from utils.app_settings import get_billing_settings, save_billing_settings
 
 router = APIRouter()
 
+
 def _require_owner(request: Request):
     user = getattr(request.state, "user", None)
-    if user is None and hasattr(request, "session"):
-        user = request.session.get("user")
+    if user is None:
+        try:
+            user = request.session.get("user")
+        except Exception:
+            user = None
     if isinstance(user, dict):
         return user if user.get("is_owner") else None
     return user if getattr(user, "is_owner", False) else None
+
 
 def _render(request: Request, name: str, ctx: dict):
     try:
@@ -21,26 +27,33 @@ def _render(request: Request, name: str, ctx: dict):
     except TypeError:
         return templates.TemplateResponse(name, {"request": request, **ctx})
 
+
 @router.get("/admin/settings")
 async def settings_page(request: Request, msg: str = ""):
-    user = _require_owner(request)
-    if not user:
-        return RedirectResponse("/login", status_code=303)
-    return _render(
-        request,
-        "settings.html",
-        {
-            "title": "AFISBot Settings",
-            "header_title": "Admin Settings",
-            "user": user,
-            "profile": None,
-            "license_status": "Admin",
-            "support_email": os.getenv("SUPPORT_EMAIL", "").strip(),
-            "cfg": get_billing_settings(),
-            "recipients": list_license_users(),
-            "flash": msg,
-        },
-    )
+    try:
+        user = _require_owner(request)
+        if not user:
+            return RedirectResponse("/login", status_code=303)
+        return _render(
+            request,
+            "settings.html",
+            {
+                "title": "AFISBot Settings",
+                "header_title": "Admin Settings",
+                "user": user,
+                "profile": None,
+                "license_status": "Admin",
+                "support_email": os.getenv("SUPPORT_EMAIL", "").strip(),
+                "cfg": get_billing_settings(),
+                "recipients": list_license_users(),
+                "flash": msg,
+            },
+        )
+
+    except Exception:
+        traceback.print_exc()
+        return PlainTextResponse("Settings error — check web logs", status_code=500)
+
 
 @router.post("/admin/settings/billing")
 async def update_billing(
@@ -62,6 +75,7 @@ async def update_billing(
     )
     return RedirectResponse("/admin/settings?msg=Billing+saved", status_code=303)
 
+
 @router.post("/admin/settings/email")
 async def email_users(
     request: Request,
@@ -72,6 +86,10 @@ async def email_users(
     if not _require_owner(request):
         return RedirectResponse("/login", status_code=303)
     users = list_license_users()
-    emails = sorted({u["email"] for u in users}) if target == "all" else ([target.strip()] if target.strip() else [])
+    emails = (
+        sorted({u["email"] for u in users})
+        if target == "all"
+        else ([target.strip()] if target.strip() else [])
+    )
     count = send_license_email(emails, subject.strip(), body.strip())
     return RedirectResponse(f"/admin/settings?msg=Sent+to+{count}+user(s)", status_code=303)
