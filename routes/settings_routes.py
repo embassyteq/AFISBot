@@ -1,58 +1,35 @@
-import os
 import traceback
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
-from routes.shared import templates
+
+from routes.shared import get_base_context, get_current_user, templates
 from utils.admin_mailer import list_license_users, send_license_email
 from utils.app_settings import get_billing_settings, save_billing_settings
-from utils.session_auth import verify_auth_cookie_token
 
 router = APIRouter()
 
-def _require_owner(request: Request):
-    for raw_val in request.cookies.values():
-        parsed = verify_auth_cookie_token(raw_val)
-        if parsed and parsed.get("is_owner"):
-            return parsed
-    return None
 
-def _support_email() -> str:
-    return (
-        os.getenv("SUPPORT_EMAIL")
-        or os.getenv("SMTP_EMAIL")
-        or os.getenv("GMAIL_USER")
-        or ""
-    ).strip()
+def _require_owner(request: Request) -> dict | None:
+    user = get_current_user(request)
+    if not user or not user.get("is_owner"):
+        return None
+    return user
 
-def _render(request: Request, name: str, ctx: dict):
-    try:
-        return templates.TemplateResponse(request, name, ctx)
-    except TypeError:
-        return templates.TemplateResponse(name, {"request": request, **ctx})
 
 @router.get("/admin/settings")
 async def settings_page(request: Request, msg: str = ""):
     try:
         user = _require_owner(request)
         if not user:
-            return RedirectResponse("/login", status_code=303)
-        support_email = _support_email()
-        return _render(
-            request,
-            "settings.html",
-            {
-                "title": "AFISBot Settings",
-                "header_title": "Admin Settings",
-                "user": user,
-                "profile": {"email": support_email} if support_email else None,
-                "license_status": "Unlimited [Lifetime]",
-                "support_email": support_email,
-                "cfg": get_billing_settings(),
-
-                "recipients": list_license_users(),
-                "flash": msg,
-            },
-        )
+            return RedirectResponse("/", status_code=303)
+        ctx = get_base_context(request, "AFISBot Settings", "Admin Settings", user)
+        ctx.update({
+            "license_status": "Unlimited [Lifetime]",
+            "cfg": get_billing_settings(),
+            "recipients": list_license_users(),
+            "flash": msg,
+        })
+        return templates.TemplateResponse("settings.html", ctx)
     except Exception:
         traceback.print_exc()
         return PlainTextResponse("Settings error — check web logs", status_code=500)
@@ -66,16 +43,15 @@ async def update_billing(
     wallet_network: str = Form("TRC20"),
 ):
     if not _require_owner(request):
-        return RedirectResponse("/login", status_code=303)
-    save_billing_settings(
-        {
-            "license_price_usd": round(max(license_price_usd, 1.0), 2),
-            "renew_price_usd": round(max(renew_price_usd, 1.0), 2),
-            "wallet_address": wallet_address.strip(),
-            "wallet_network": wallet_network.strip() or "TRC20",
-        }
-    )
+        return RedirectResponse("/", status_code=303)
+    save_billing_settings({
+        "license_price_usd": round(max(license_price_usd, 1.0), 2),
+        "renew_price_usd": round(max(renew_price_usd, 1.0), 2),
+        "wallet_address": wallet_address.strip(),
+        "wallet_network": wallet_network.strip() or "TRC20",
+    })
     return RedirectResponse("/admin/settings?msg=Billing+saved", status_code=303)
+
 
 @router.post("/admin/settings/email")
 async def email_users(
@@ -85,10 +61,10 @@ async def email_users(
     body: str = Form(...),
 ):
     if not _require_owner(request):
-        return RedirectResponse("/login", status_code=303)
+        return RedirectResponse("/", status_code=303)
     users = list_license_users()
     emails = (
-        sorted({u["email"] for u in users})
+        sorted({u["email"] for u in users if u["email"]})
         if target == "all"
         else ([target.strip()] if target.strip() else [])
     )
