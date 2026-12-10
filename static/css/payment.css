@@ -365,3 +365,32 @@ input:focus, select:focus {
   text-decoration: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
 }
+
+#paySuccessModal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+#paySuccessModal.open {
+  display: flex;
+}
+
+.pay-modal-box {
+  width: 100%;
+  max-width: 340px;
+  padding: 18px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text);
+  text-align: center;
+}
+
+.pay-modal-box h3 { font-size: 16px; margin-bottom: 8px; }
+.pay-modal-box p { font-size: 13.5px; color: var(--muted); margin-bottom: 14px; }
