@@ -61,6 +61,19 @@ body {
   resize: vertical;
 }
 
+.settings-btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 13px 16px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #991b1b, #7f1d1d);
+  color: #ffffff;
+  font-size: 0.98rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .settings-back {
   position: fixed;
   left: 14px;
