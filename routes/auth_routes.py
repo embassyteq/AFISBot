@@ -124,6 +124,20 @@ async def payment_submit(
     if not ok_u:
         return templates.TemplateResponse("payment.html", _payment_ctx(request, plan, network, flash_err=err_u))
 
+    e_exists = (
+        cloud.client.table("afis_users").select("email").eq("email", e_clean).execute().data
+        if cloud.client else []
+    )
+    ep_exists = (
+        cloud.client.table("afis_payments").select("email").eq("email", e_clean).eq("status", "PENDING").execute().data
+        if cloud.client else []
+    )
+    if e_exists or ep_exists:
+        return templates.TemplateResponse(
+            "payment.html",
+            _payment_ctx(request, plan, network, flash_err="That email is already registered or has a pending payment. Sign in to renew."),
+        )
+    
     cloud.client.table("afis_payments").insert({
         "email": e_clean, "desired_username": valid_u, "plan_months": months,
         "amount_usd": price_usd, "network": network, "txid": tx_clean,
