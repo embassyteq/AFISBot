@@ -1,42 +1,99 @@
-.settings-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 12px 14px 28px;
-}
-.back-link {
+.settings-card label {
+  margin-top: 4px;
+  font-size: 0.82rem;
   font-weight: 600;
-  text-decoration: none;
+  opacity: 0.84;
 }
-.settings-flash {
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-weight: 600;
-  background: rgba(16, 185, 129, 0.16);
-}
-.settings-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  border-radius: 14px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-}
-.settings-card h2 {
-  margin: 0 0 4px;
-  font-size: 1.05rem;
-}
+
 .settings-card input,
 .settings-card select,
 .settings-card textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 42, 0.14);
+  color: inherit;
+  font-family: inherit;
 }
+
+.settings-card input:focus,
+.settings-card select:focus,
+.settings-card textarea:focus {
+  outline: none;
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+}
+
+.settings-card textarea {
+  min-height: 116px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
 .settings-card button {
-  margin-top: 6px;
-  padding: 12px;
-  border-radius: 10px;
+  margin-top: 10px;
+  padding: 13px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #f8fafc;
+  font-size: 0.96rem;
   font-weight: 700;
+  cursor: pointer;
+}
+
+.settings-card button:active {
+  opacity: 0.9;
+}
+
+.settings-card label {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  opacity: 0.84;
+}
+
+.settings-card input,
+.settings-card select,
+.settings-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 42, 0.14);
+  color: inherit;
+  font-family: inherit;
+}
+
+.settings-card input:focus,
+.settings-card select:focus,
+.settings-card textarea:focus {
+  outline: none;
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+}
+
+.settings-card textarea {
+  min-height: 116px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.settings-card button {
+  margin-top: 10px;
+  padding: 13px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #f8fafc;
+  font-size: 0.96rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.settings-card button:active {
+  opacity: 0.9;
 }
