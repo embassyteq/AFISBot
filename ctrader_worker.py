@@ -13,9 +13,10 @@ from risk.safety_guard import AFISSafetyGuard
 from execution.ctrader_executor import CTraderOpenAPIExecutor
 from data.cloud_sync import AFISCloudSync
 from utils.telegram_alert import send_telegram_signal
+from routes.shared import templates as shared_templates
 from utils.telegram_links import get_telegram_links
 
-templates.env.globals["get_telegram_links"] = get_telegram_links
+shared_templates.env.globals["get_telegram_links"] = get_telegram_links
 
 logging.basicConfig(
     level=logging.INFO,
