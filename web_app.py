@@ -5,16 +5,13 @@ from fastapi.staticfiles import StaticFiles
 from routes.auth_routes import router as auth_router
 from routes.client_routes import router as client_router
 from routes.admin_routes import router as admin_router
-from routes.shared import templates as shared_templates
-from utils.telegram_links import get_telegram_links
 from routes.settings_routes import router as settings_router
 from routes.shared import templates as shared_templates
+from utils.telegram_links import get_telegram_links
 from utils.app_settings import get_billing_settings
 
-app.include_router(settings_router)
-shared_templates.env.globals["get_billing_settings"] = get_billing_settings
-
 shared_templates.env.globals["get_telegram_links"] = get_telegram_links
+shared_templates.env.globals["get_billing_settings"] = get_billing_settings
 
 app = FastAPI(title="AFISBot")
 
@@ -47,3 +44,4 @@ async def serve_manifest():
 app.include_router(auth_router)
 app.include_router(client_router)
 app.include_router(admin_router)
+app.include_router(settings_router)
