@@ -1,0 +1,42 @@
+.settings-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 14px 28px;
+}
+.back-link {
+  font-weight: 600;
+  text-decoration: none;
+}
+.settings-flash {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.16);
+}
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.settings-card h2 {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+}
+.settings-card input,
+.settings-card select,
+.settings-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.settings-card button {
+  margin-top: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  font-weight: 700;
+}
