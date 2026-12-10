@@ -14,17 +14,26 @@ def list_license_users() -> list[dict[str, str]]:
     url, headers = _sb_headers()
     if not url or not headers["apikey"]:
         return []
-    req = urllib.request.Request(
-        f"{url}/rest/v1/users?select=username,email&order=username.asc",
-        headers=headers,
-    )
-    with urllib.request.urlopen(req, timeout=6) as resp:
-        rows = json.loads(resp.read().decode("utf-8"))
-    return [
-        {"username": str(r.get("username") or ""), "email": str(r.get("email") or "").strip()}
-        for r in rows
-        if str(r.get("email") or "").strip()
-    ]
+    for table in ("users", "licenses", "profiles"):
+        try:
+            req = urllib.request.Request(
+                f"{url}/rest/v1/{table}?select=username,email&order=username.asc",
+                headers=headers,
+            )
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            if isinstance(rows, list):
+                return [
+                    {
+                        "username": str(r.get("username") or ""),
+                        "email": str(r.get("email") or "").strip(),
+                    }
+                    for r in rows
+                    if str(r.get("email") or "").strip()
+                ]
+        except Exception:
+            continue
+    return []
 
 def send_license_email(recipients: list[str], subject: str, body: str) -> int:
     sender, password = _smtp_creds()
