@@ -269,9 +269,10 @@
         <strong>📲 Telegram Signal Alerts</strong>
         <button type="button" class="icon-btn" id="closeTgBtn" onclick="document.getElementById('tgModal').classList.remove('open')">✕</button>
       </div>
+      {% set tg = get_telegram_links() %}
       <div class="grid-2" style="margin-bottom: 12px;">
-        <a href="https://t.me" target="_blank" rel="noopener" class="btn-secondary">🤖 Open Bot</a>
-        <a href="https://t.me" target="_blank" rel="noopener" class="btn-secondary">🆔 Get Chat ID</a>
+        <a href="{{ tg.telegram_bot_url or '#' }}" target="_blank" rel="noopener" class="btn-secondary">🤖 Open Bot</a>
+        <a href="{{ tg.telegram_id_bot_url or '#' }}" target="_blank" rel="noopener" class="btn-secondary">🆔 Get Chat ID</a>
       </div>
       <form method="post" action="/dashboard/telegram">
         <label class="field-label" for="telegram_chat_id">Telegram Chat ID</label>
