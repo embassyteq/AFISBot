@@ -12,53 +12,70 @@
   }
 
   function applyPhoneGate() {
-    var blocked = !isPhoneDevice();
-    document.body.classList.toggle("desktop-blocked", blocked);
+    document.body.classList.toggle("desktop-blocked", !isPhoneDevice());
+  }
+
+  function isInteractive(el) {
+    if (!el || !el.closest) return false;
+    return Boolean(
+      el.closest("input, textarea, select, button, a, label, [contenteditable='true']")
+    );
   }
 
   function isEditable(el) {
-    if (!el) return false;
-    var tag = (el.tagName || "").toLowerCase();
-    return tag === "input" || tag === "textarea" || el.isContentEditable;
+    if (!el || !el.closest) return false;
+    return Boolean(el.closest("input, textarea, [contenteditable='true']"));
+  }
+
+  function clearSelection() {
+    var sel = window.getSelection && window.getSelection();
+    if (sel && sel.rangeCount > 0) sel.removeAllRanges();
   }
 
   document.addEventListener("contextmenu", function (e) {
     if (!isEditable(e.target)) e.preventDefault();
-  });
+  }, true);
 
   ["copy", "cut", "dragstart", "selectstart"].forEach(function (evt) {
     document.addEventListener(evt, function (e) {
-      if (!isEditable(e.target)) e.preventDefault();
-    });
+      if (!isEditable(e.target)) {
+        e.preventDefault();
+        clearSelection();
+      }
+    }, true);
   });
 
-  document.addEventListener("touchstart", function (e) {
+  document.addEventListener("selectionchange", function () {
+    if (!isEditable(document.activeElement)) clearSelection();
+  });
+
+   document.addEventListener("touchstart", function (e) {
     if (e.touches.length > 1) e.preventDefault();
-  }, { passive: false });
+  }, { passive: false, capture: true });
 
   document.addEventListener("touchmove", function (e) {
-    if (e.touches.length > 1 || (e.scale && e.scale !== 1)) {
+    if (e.touches.length > 1 || (typeof e.scale === "number" && e.scale !== 1)) {
       e.preventDefault();
     }
-  }, { passive: false });
+  }, { passive: false, capture: true });
 
   document.addEventListener("touchend", function (e) {
     var now = Date.now();
-    if (now - lastTouchEnd <= 320 && !isEditable(e.target)) {
+    if (e.touches.length === 0 && now - lastTouchEnd <= 300 && !isInteractive(e.target)) {
       e.preventDefault();
     }
     lastTouchEnd = now;
-  }, { passive: false });
+  }, { passive: false, capture: true });
 
   ["gesturestart", "gesturechange", "gestureend"].forEach(function (evt) {
     document.addEventListener(evt, function (e) {
       e.preventDefault();
-    }, { passive: false });
+    }, { passive: false, capture: true });
   });
 
-   document.addEventListener("wheel", function (e) {
+  document.addEventListener("wheel", function (e) {
     if (e.ctrlKey || e.metaKey) e.preventDefault();
-  }, { passive: false });
+  }, { passive: false, capture: true });
 
   document.addEventListener("keydown", function (e) {
     var key = (e.key || "").toLowerCase();
@@ -77,7 +94,7 @@
     }
   }, true);
 
-  document.addEventListener("DOMContentLoaded", function () {
+  function mountGate() {
     if (!document.getElementById("mobile-only-gate")) {
       var gate = document.createElement("div");
       gate.id = "mobile-only-gate";
@@ -87,7 +104,13 @@
       document.body.appendChild(gate);
     }
     applyPhoneGate();
-  });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountGate);
+  } else {
+    mountGate();
+  }
 
   window.addEventListener("resize", applyPhoneGate);
   window.addEventListener("orientationchange", applyPhoneGate);
