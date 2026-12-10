@@ -142,6 +142,12 @@ async def admin_action_execute(
 
     elif action_type == "create_user_manual":
         uname, uemail, days = data["username"].strip().lower(), data["email"].strip().lower(), int(data.get("days") or 30)
+        email_taken = (
+            cloud.client.table("afis_users").select("username").eq("email", uemail).execute().data
+            if cloud.client and uemail else []
+        )
+        if email_taken:
+            return RedirectResponse(url="/admin?err=Email+already+registered", status_code=303)
         raw_pw = generate_strong_password(9)
         exp = (now_utc + timedelta(days=days)).isoformat()
         cloud.client.table("afis_users").upsert({
