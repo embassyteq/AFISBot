@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/settings.css?v=2">
+<link rel="stylesheet" href="/static/css/settings.css?v=3">
 {% endblock %}
 
 {% block content %}
 <section class="settings-wrap">
-  <a class="back-link" href="/admin">← Admin Dashboard</a>
+  <a class="settings-back" href="/admin">← Admin Dashboard</a>
   {% if flash %}<p class="settings-flash">{{ flash }}</p>{% endif %}
 
   <form class="settings-card" method="post" action="/admin/settings/billing">
