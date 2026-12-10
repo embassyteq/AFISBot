@@ -73,13 +73,14 @@ async def logout():
     return resp
 
 def _payment_ctx(request: Request, plan: str, network: str, flash_ok: str = "", flash_err: str = "") -> dict:
-    p_key = plan if plan in PLANS else "1"
+    live_plans = get_live_plans()
+    p_key = plan if plan in live_plans else "1"
     net = network if network in NETWORKS else NETWORKS[0]
-    _, _, price_usd = PLANS[p_key]
+    _, _, price_usd = live_plans[p_key]
     wallet = get_secret("TRON_WALLET_ADDRESS" if "TRC20" in net else "EVM_WALLET_ADDRESS").strip()
     ctx = get_base_context(request, "AFISBot License", "AFISBot License", None)
     ctx.update({
-        "plan_options": {k: v[0] for k, v in PLANS.items()},
+        "plan_options": {k: v[0] for k, v in live_plans.items()},
         "selected_plan": p_key,
         "networks": NETWORKS,
         "selected_network": net,
