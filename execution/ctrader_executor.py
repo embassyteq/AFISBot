@@ -1,17 +1,43 @@
-import time
-import threading
 import logging
+import re
+import threading
+import time
+import uuid
+from dataclasses import dataclass
 from typing import Dict, List, Optional
-import pandas as pd
 
-from ctrader_open_api import Client, Protobuf, TcpProtocol, EndPoints
+import pandas as pd
+from ctrader_open_api import Client, EndPoints, Protobuf, TcpProtocol
 from ctrader_open_api.messages.OpenApiCommonMessages_pb2 import *
 from ctrader_open_api.messages.OpenApiMessages_pb2 import *
 from ctrader_open_api.messages.OpenApiModelMessages_pb2 import *
 from twisted.internet import reactor
 
 
+@dataclass
+class SymbolSpec:
+    symbol_id: int
+    broker_name: str
+    digits: int
+    pip_position: int
+    lot_size: int
+    min_volume: int
+    step_volume: int
+    max_volume: int
+    base_asset_id: int
+    quote_asset_id: int
+    trading_mode: int
+
 class CTraderOpenAPIExecutor:
+    ALIASES = {
+        "GBPUSD": ("GBPUSD",),
+        "XAUUSD": ("XAUUSD", "GOLD", "XAUUSDX"),
+    }
+    EXPECTED_PAIR = {
+        "GBPUSD": ("GBP", "USD"),
+        "XAUUSD": ("XAU", "USD"),
+    }
+
     def __init__(
         self,
         client_id: str,
@@ -19,38 +45,66 @@ class CTraderOpenAPIExecutor:
         access_token: str,
         account_id: int,
         is_live: bool = False,
+        symbol_overrides: Optional[Dict[str, str]] = None,
+        max_spread_to_stop: float = 0.15,
     ):
         self.client_id = client_id
         self.client_secret = client_secret
         self.access_token = access_token
         self.account_id = int(account_id)
         self.is_live = is_live
+        self.symbol_overrides = {
+            k.upper(): v for k, v in (symbol_overrides or {}).items()
+        }
+        self.max_spread_to_stop = max_spread_to_stop
 
-        host = EndPoints.PROTOBUF_LIVE_HOST if is_live else EndPoints.PROTOBUF_DEMO_HOST
+        host = (
+            EndPoints.PROTOBUF_LIVE_HOST
+            if is_live
+            else EndPoints.PROTOBUF_DEMO_HOST
+        )
         self.client = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
 
+        self._lock = threading.RLock()
         self.authenticated = False
-        self.equity = 10000.0
+        self.last_error: Optional[str] = None
+        self.equity = 0.0
         self.money_digits = 2
-        self.symbol_ids: Dict[str, int] = {}
-        self.symbol_digits: Dict[str, int] = {"GBPUSD": 5, "XAUUSD": 2}
-        self.symbol_min_vol: Dict[str, int] = {}
-        self.symbol_step_vol: Dict[str, int] = {}
-        self.current_spread_points: Dict[str, int] = {"GBPUSD": 15, "XAUUSD": 25}
+        self.deposit_asset_id: Optional[int] = None
+
+        self._assets_by_id: Dict[int, str] = {}
+        self._light_symbols: List[object] = []
+        self.specs: Dict[str, SymbolSpec] = {}
+        self._id_to_canonical: Dict[int, str] = {}
+        self._fx_conv_id: Optional[int] = None
+        self._fx_conv_inverted = False
+
         self._latest_bid: Dict[str, float] = {}
         self._latest_ask: Dict[str, float] = {}
+        self._conv_bid: Optional[float] = None
+        self._conv_ask: Optional[float] = None
+
         self.open_positions: List[dict] = []
         self.closed_pnl_by_position: Dict[int, float] = {}
         self._bar_events: Dict[str, threading.Event] = {}
         self._bar_results: Dict[str, pd.DataFrame] = {}
-        self._order_event: Optional[threading.Event] = None
-        self._last_order_result: dict = {}
+        self._pending_orders: Dict[str, threading.Event] = {}
+        self._order_results: Dict[str, dict] = {}
 
-    def _safe_send(self, req) -> None:
-        if reactor.running:
-            reactor.callFromThread(self.client.send, req)
-        else:
+    def _send_now(self, req, client_msg_id: Optional[str] = None) -> None:
+        if not client_msg_id:
             self.client.send(req)
+            return
+        try:
+            self.client.send(req, clientMsgId=client_msg_id)
+        except TypeError:
+            self.client.send(req)
+
+    def _safe_send(self, req, client_msg_id: Optional[str] = None) -> None:
+        if reactor.running:
+            reactor.callFromThread(self._send_now, req, client_msg_id)
+        else:
+            self._send_now(req, client_msg_id)
 
     def start(self) -> bool:
         self.client.setConnectedCallback(self._on_connected)
@@ -58,14 +112,19 @@ class CTraderOpenAPIExecutor:
         self.client.setMessageReceivedCallback(self._on_message)
 
         if not reactor.running:
-            thread = threading.Thread(target=self._run_reactor, daemon=True)
-            thread.start()
+            threading.Thread(target=self._run_reactor, daemon=True).start()
         else:
             reactor.callFromThread(self.client.startService)
 
         for _ in range(30):
-            if self.authenticated:
+            if (
+                self.authenticated
+                and self.specs
+                and self.deposit_asset_id is not None
+            ):
                 return True
+            if self.last_error:
+                return False
             time.sleep(0.5)
         return False
 
@@ -75,115 +134,286 @@ class CTraderOpenAPIExecutor:
             reactor.run(installSignalHandlers=False)
 
     def _on_connected(self, client):
-        logging.info("Connected to cTrader socket. Authenticating app...")
+        self.last_error = None
         req = ProtoOAApplicationAuthReq()
         req.clientId = self.client_id
         req.clientSecret = self.client_secret
         self.client.send(req)
 
     def _on_disconnected(self, client, reason):
-        self.authenticated = False
+        with self._lock:
+            self.authenticated = False
         logging.warning(f"Disconnected from cTrader: {reason}")
+
+    @staticmethod
+    def _norm(name: str) -> str:
+        return re.sub(r"[^A-Z0-9]", "", name.upper())
+
+    def _resolve_light_symbol(self, canonical: str):
+        override = self.symbol_overrides.get(canonical)
+        if override:
+            target = self._norm(override)
+            for s in self._light_symbols:
+                if self._norm(s.symbolName) == target:
+                    return s
+
+        aliases = [self._norm(a) for a in self.ALIASES[canonical]]
+        scored = []
+        for s in self._light_symbols:
+            n = self._norm(s.symbolName)
+            if n in aliases:
+                scored.append(((0, len(n)), s))
+            elif any(n.startswith(a) for a in aliases):
+                scored.append(((1, len(n)), s))
+
+        if scored:
+            scored.sort(key=lambda x: x[0])
+            return scored[0][1]
+
+        want = self.EXPECTED_PAIR[canonical]
+        for s in self._light_symbols:
+            pair = (
+                self._assets_by_id.get(getattr(s, "baseAssetId", -1), ""),
+                self._assets_by_id.get(getattr(s, "quoteAssetId", -1), ""),
+            )
+            if pair == want:
+                return s
+        return None
+
+    def _find_usd_conversion_symbol(self) -> None:
+        if self.deposit_asset_id is None:
+            return
+        dep = self._assets_by_id.get(self.deposit_asset_id, "")
+        if dep == "USD":
+            self._fx_conv_id = None
+            return
+
+        for s in self._light_symbols:
+            b = self._assets_by_id.get(getattr(s, "baseAssetId", -1), "")
+            q = self._assets_by_id.get(getattr(s, "quoteAssetId", -1), "")
+            if b == "USD" and q == dep:
+                self._fx_conv_id = s.symbolId
+                self._fx_conv_inverted = False
+                return
+            if b == dep and q == "USD":
+                self._fx_conv_id = s.symbolId
+                self._fx_conv_inverted = True
+                return
+
+    def _request_bootstrap_metadata(self):
+        for req_cls in (
+            ProtoOATraderReq,
+            ProtoOAAssetListReq,
+            ProtoOASymbolsListReq,
+        ):
+            req = req_cls()
+            req.ctidTraderAccountId = self.account_id
+            self.client.send(req)
+
+    def _maybe_fetch_full_specs(self):
+        if (
+            not self._assets_by_id
+            or not self._light_symbols
+            or self.deposit_asset_id is None
+        ):
+            return
+
+        ids_to_fetch = []
+        pending_map: Dict[int, str] = {}
+        for canonical in ("GBPUSD", "XAUUSD"):
+            match = self._resolve_light_symbol(canonical)
+            if match:
+                pending_map[match.symbolId] = canonical
+                ids_to_fetch.append(match.symbolId)
+
+        self._find_usd_conversion_symbol()
+        if self._fx_conv_id and self._fx_conv_id not in ids_to_fetch:
+            ids_to_fetch.append(self._fx_conv_id)
+
+        with self._lock:
+            self._id_to_canonical = pending_map
+
+        if not ids_to_fetch:
+            self.last_error = "Neither GBPUSD nor XAUUSD matched on broker"
+            return
+
+        sym_req = ProtoOASymbolByIdReq()
+        sym_req.ctidTraderAccountId = self.account_id
+        sym_req.symbolId.extend(ids_to_fetch)
+        self.client.send(sym_req)
+
+        spot_req = ProtoOASubscribeSpotsReq()
+        spot_req.ctidTraderAccountId = self.account_id
+        spot_req.symbolId.extend(ids_to_fetch)
+        self.client.send(spot_req)
+
+        rec_req = ProtoOAReconcileReq()
+        rec_req.ctidTraderAccountId = self.account_id
+        self.client.send(rec_req)
 
     def _on_message(self, client, message):
         payload = Protobuf.extract(message)
+        msg_id = getattr(message, "clientMsgId", "")
 
-        if isinstance(payload, ProtoOAApplicationAuthRes):
+        if isinstance(payload, ProtoOAErrorRes):
+            err = (
+                f"{getattr(payload, 'errorCode', '')}: "
+                f"{getattr(payload, 'description', '')}"
+            )
+            logging.error(f"cTrader error: {err}")
+            self.last_error = err
+
+        elif isinstance(payload, ProtoOAApplicationAuthRes):
             req = ProtoOAAccountAuthReq()
             req.ctidTraderAccountId = self.account_id
             req.accessToken = self.access_token
             self.client.send(req)
 
         elif isinstance(payload, ProtoOAAccountAuthRes):
-            logging.info(f"CT_OK acct={self.account_id} live={self.is_live}")
-            sym_req = ProtoOASymbolsListReq()
-            sym_req.ctidTraderAccountId = self.account_id
-            self.client.send(sym_req)
-
-        elif isinstance(payload, ProtoOASymbolsListRes):
-            for s in payload.symbol:
-                raw = s.symbolName.upper().replace("/", "")
-                key = None
-                if raw == "GBPUSD" or raw.startswith("GBPUSD"):
-                    key = "GBPUSD"
-                elif raw in ("XAUUSD", "GOLD") or raw.startswith("XAUUSD"):
-                    key = "XAUUSD"
-                if key and key not in self.symbol_ids:
-                    self.symbol_ids[key] = s.symbolId
-                    self.symbol_digits[key] = int(getattr(s, "digits", self.symbol_digits[key]))
-                    self.symbol_min_vol[key] = int(getattr(s, "minVolume", 100))
-                    self.symbol_step_vol[key] = int(getattr(s, "stepVolume", 100))
-            if self.symbol_ids:
-                spot_req = ProtoOASubscribeSpotsReq()
-                spot_req.ctidTraderAccountId = self.account_id
-                spot_req.symbolId.extend(list(self.symbol_ids.values()))
-                self.client.send(spot_req)
-            self.refresh_account_and_positions()
-            self.authenticated = True
-
-        elif isinstance(payload, ProtoOASpotEvent):
-            sym_name = next((k for k, v in self.symbol_ids.items() if v == payload.symbolId), None)
-            if sym_name:
-                if payload.HasField("bid"):
-                    self._latest_bid[sym_name] = payload.bid / 100000.0
-                if payload.HasField("ask"):
-                    self._latest_ask[sym_name] = payload.ask / 100000.0
-                bid = self._latest_bid.get(sym_name)
-                ask = self._latest_ask.get(sym_name)
-                if bid and ask and ask >= bid:
-                    mult = 100000 if sym_name == "GBPUSD" else 100
-                    self.current_spread_points[sym_name] = int(round((ask - bid) * mult))
-
-        elif isinstance(payload, ProtoOAReconcileRes):
-            self.open_positions = []
-            for p in payload.position:
-                if getattr(p.tradeData, "comment", "").startswith("AFIS_v1"):
-                    sym_name = next((k for k, v in self.symbol_ids.items() if v == p.tradeData.symbolId), "UNKNOWN")
-                    side = "BUY" if p.tradeData.tradeSide == ProtoOATradeSide.BUY else "SELL"
-                    self.open_positions.append({
-                        "ticket": int(p.positionId),
-                        "symbol": sym_name,
-                        "direction": side,
-                        "entry": float(getattr(p, "price", 0.0)),
-                        "sl": float(getattr(p, "stopLoss", 0.0)),
-                        "tp": float(getattr(p, "takeProfit", 0.0)),
-                    })
+            self._request_bootstrap_metadata()
 
         elif isinstance(payload, ProtoOATraderRes):
-            self.money_digits = getattr(payload.trader, "moneyDigits", 2)
-            self.equity = payload.trader.balance / (10 ** self.money_digits)
+            with self._lock:
+                self.money_digits = getattr(payload.trader, "moneyDigits", 2)
+                self.equity = payload.trader.balance / (
+                    10 ** self.money_digits
+                )
+                self.deposit_asset_id = int(payload.trader.depositAssetId)
+            self._maybe_fetch_full_specs()
+
+        elif isinstance(payload, ProtoOAAssetListRes):
+            with self._lock:
+                self._assets_by_id = {
+                    int(a.assetId): a.name.upper() for a in payload.asset
+                }
+            self._maybe_fetch_full_specs()
+
+        elif isinstance(payload, ProtoOASymbolsListRes):
+            with self._lock:
+                self._light_symbols = list(payload.symbol)
+            self._maybe_fetch_full_specs()
+
+        elif isinstance(payload, ProtoOASymbolByIdRes):
+            with self._lock:
+                for s in payload.symbol:
+                    canonical = self._id_to_canonical.get(int(s.symbolId))
+                    if not canonical:
+                        continue
+                    self.specs[canonical] = SymbolSpec(
+                        symbol_id=int(s.symbolId),
+                        broker_name=getattr(s, "symbolName", canonical),
+                        digits=int(s.digits),
+                        pip_position=int(s.pipPosition),
+                        lot_size=int(s.lotSize),
+                        min_volume=int(s.minVolume),
+                        step_volume=max(1, int(s.stepVolume)),
+                        max_volume=int(getattr(s, "maxVolume", 10**12)),
+                        base_asset_id=int(s.baseAssetId),
+                        quote_asset_id=int(s.quoteAssetId),
+                        trading_mode=int(getattr(s, "tradingMode", 0)),
+                    )
+                if self.specs:
+                    self.authenticated = True
+
+        elif isinstance(payload, ProtoOASpotEvent):
+            self._handle_spot(payload)
+        else:
+            self._handle_trade_and_bars(payload, msg_id)
+
+    def _handle_spot(self, payload) -> None:
+        sid = int(payload.symbolId)
+        with self._lock:
+            if sid == self._fx_conv_id:
+                if payload.HasField("bid"):
+                    self._conv_bid = payload.bid / 100000.0
+                if payload.HasField("ask"):
+                    self._conv_ask = payload.ask / 100000.0
+                return
+            canonical = self._id_to_canonical.get(sid)
+            if canonical:
+                if payload.HasField("bid"):
+                    self._latest_bid[canonical] = payload.bid / 100000.0
+                if payload.HasField("ask"):
+                    self._latest_ask[canonical] = payload.ask / 100000.0
+
+    def _resolve_pending_order(self, msg_id: str, result: dict) -> None:
+        target = msg_id if msg_id in self._pending_orders else None
+        if target is None and len(self._pending_orders) == 1:
+            target = next(iter(self._pending_orders))
+        if target:
+            self._order_results[target] = result
+            self._pending_orders[target].set()
+
+    def _handle_trade_and_bars(self, payload, msg_id: str) -> None:
+        if isinstance(payload, ProtoOAReconcileRes):
+            positions = []
+            with self._lock:
+                for p in payload.position:
+                    comment = getattr(p.tradeData, "comment", "")
+                    if not comment.startswith("AFIS_v1"):
+                        continue
+                    sid = int(p.tradeData.symbolId)
+                    sym = self._id_to_canonical.get(sid, "UNKNOWN")
+                    side = (
+                        "BUY"
+                        if p.tradeData.tradeSide == ProtoOATradeSide.BUY
+                        else "SELL"
+                    )
+                    positions.append(
+                        {
+                            "ticket": int(p.positionId),
+                            "symbol": sym,
+                            "direction": side,
+                            "entry": float(getattr(p, "price", 0.0)),
+                            "sl": float(getattr(p, "stopLoss", 0.0)),
+                            "tp": float(getattr(p, "takeProfit", 0.0)),
+                        }
+                    )
+                self.open_positions = positions
 
         elif isinstance(payload, ProtoOAExecutionEvent):
             if payload.HasField("position"):
-                pos_id = int(payload.position.positionId)
-                exec_price = getattr(payload.position, "price", 0.0)
-                if self._order_event and not self._order_event.is_set():
-                    self._last_order_result = {"ok": True, "ticket": pos_id, "entry": exec_price}
-                    self._order_event.set()
-            if payload.HasField("deal") and payload.deal.HasField("closePositionDetail"):
-                detail = payload.deal.closePositionDetail
-                pos_id = int(payload.deal.positionId)
-                digits = getattr(detail, "moneyDigits", self.money_digits)
-                net = (detail.grossProfit + detail.swap + detail.commission) / (10 ** digits)
-                self.closed_pnl_by_position[pos_id] = round(net, 2)
+                self._resolve_pending_order(
+                    msg_id,
+                    {
+                        "ok": True,
+                        "ticket": int(payload.position.positionId),
+                        "entry": float(getattr(payload.position, "price", 0.0)),
+                    },
+                )
+            if payload.HasField("deal") and payload.deal.HasField(
+                "closePositionDetail"
+            ):
+                d = payload.deal.closePositionDetail
+                pid = int(payload.deal.positionId)
+                digits = getattr(d, "moneyDigits", self.money_digits)
+                net = (d.grossProfit + d.swap + d.commission) / (10 ** digits)
+                with self._lock:
+                    self.closed_pnl_by_position[pid] = round(net, 2)
 
         elif isinstance(payload, ProtoOAOrderErrorEvent):
-            if self._order_event and not self._order_event.is_set():
-                self._last_order_result = {"ok": False, "error": getattr(payload, "description", "cTrader Order Error")}
-                self._order_event.set()
+            err = (
+                f"{getattr(payload, 'errorCode', '')}: "
+                f"{getattr(payload, 'description', 'Order error')}"
+            )
+            self._resolve_pending_order(msg_id, {"ok": False, "error": err})
 
         elif isinstance(payload, ProtoOAGetTrendbarsRes):
             key = f"{payload.symbolId}_{payload.period}"
             rows = []
             for b in payload.trendbar:
                 low = b.low / 100000.0
-                rows.append({
-                    "time": pd.to_datetime(b.utcTimestampInMinutes * 60, unit="s", utc=True),
-                    "open": low + (b.deltaOpen / 100000.0),
-                    "high": low + (b.deltaHigh / 100000.0),
-                    "low": low,
-                    "close": low + (b.deltaClose / 100000.0),
-                })
+                rows.append(
+                    {
+                        "time": pd.to_datetime(
+                            b.utcTimestampInMinutes * 60, unit="s", utc=True
+                        ),
+                        "open": low + (b.deltaOpen / 100000.0),
+                        "high": low + (b.deltaHigh / 100000.0),
+                        "low": low,
+                        "close": low + (b.deltaClose / 100000.0),
+                    }
+                )
             df = pd.DataFrame(rows)
             if not df.empty:
                 df = df.set_index("time").sort_index()
@@ -191,155 +421,169 @@ class CTraderOpenAPIExecutor:
             if key in self._bar_events:
                 self._bar_events[key].set()
 
-    def ensure_connected(self) -> bool:
-        if self.authenticated:
-            return True
-        logging.info(f"Reconnecting cTrader Account {self.account_id}...")
-        if not reactor.running:
-            thread = threading.Thread(target=self._run_reactor, daemon=True)
-            thread.start()
-        else:
-            try:
-                reactor.callFromThread(self.client.stopService)
-            except Exception:
-                pass
-            time.sleep(0.5)
-            reactor.callFromThread(self.client.startService)
+    def _usd_to_account_rate(self) -> Optional[float]:
+        dep = self._assets_by_id.get(self.deposit_asset_id or -1, "")
+        if dep == "USD":
+            return 1.0
+        if self._conv_bid and self._conv_ask:
+            mid = (self._conv_bid + self._conv_ask) / 2.0
+            return (1.0 / mid) if self._fx_conv_inverted else mid
+        return None
 
-        for _ in range(25):
-            if self.authenticated:
-                return True
-            time.sleep(0.5)
-        return False
+    def get_spread_pips(self, symbol: str) -> Optional[float]:
+        with self._lock:
+            spec = self.specs.get(symbol)
+            bid = self._latest_bid.get(symbol)
+            ask = self._latest_ask.get(symbol)
+            if not spec or not bid or not ask or ask < bid:
+                return None
+            return (ask - bid) * (10 ** spec.pip_position)
 
-    def refresh_account_and_positions(self):
-        t_req = ProtoOATraderReq()
-        t_req.ctidTraderAccountId = self.account_id
-        self._safe_send(t_req)
+    def _floor_volume(
+        self, spec: SymbolSpec, raw_vol_cents: int
+    ) -> Optional[int]:
+        vol = min(raw_vol_cents, spec.max_volume)
+        vol = (vol // spec.step_volume) * spec.step_volume
+        return vol if vol >= spec.min_volume else None
 
-        r_req = ProtoOAReconcileReq()
-        r_req.ctidTraderAccountId = self.account_id
-        self._safe_send(r_req)
+    def get_ohlcv(
+        self, symbol: str, period_enum, count: int = 250
+    ) -> Optional[pd.DataFrame]:
+        with self._lock:
+            spec = self.specs.get(symbol)
+            if not spec:
+                return None
 
-    def _clamp_vol(self, symbol: str, raw_vol: int) -> int:
-        min_v = self.symbol_min_vol.get(symbol, 100)
-        step_v = max(1, self.symbol_step_vol.get(symbol, 100))
-        v = max(int(raw_vol), min_v)
-        return (v // step_v) * step_v
-
-    def trail_breakeven_positions(self, current_prices: Dict[str, float]) -> None:
-        for pos in self.open_positions:
-            sym = pos.get("symbol")
-            price = current_prices.get(sym, 0.0)
-            entry = pos.get("entry", 0.0)
-            sl = pos.get("sl", 0.0)
-            tp = pos.get("tp", 0.0)
-            direction = pos.get("direction")
-            if not price or not entry or not sl:
-                continue
-
-            digits = self.symbol_digits.get(sym, 5 if sym == "GBPUSD" else 2)
-            pad = 0.00005 if sym == "GBPUSD" else 0.15
-            be_level = round(entry + (pad if direction == "BUY" else -pad), digits)
-
-            if direction == "BUY":
-                risk_d = entry - sl
-                if risk_d <= 0 or price < entry + (1.5 * risk_d) or sl >= be_level:
-                    continue
-            elif direction == "SELL":
-                risk_d = sl - entry
-                if risk_d <= 0 or price > entry - (1.5 * risk_d) or sl <= be_level:
-                    continue
-            else:
-                continue
-
-            req = ProtoOAAmendPositionSLTPReq()
-            req.ctidTraderAccountId = self.account_id
-            req.positionId = int(pos["ticket"])
-            req.stopLoss = be_level
-            if tp > 0:
-                req.takeProfit = tp
-            self._safe_send(req)
-            logging.info(f"[{sym}] Trailed SL to BE ({be_level}) on {pos['ticket']}")
-
-    def get_ohlcv(self, symbol: str, period_enum, count: int = 250) -> Optional[pd.DataFrame]:
-        sym_id = self.symbol_ids.get(symbol)
-        if not sym_id:
-            return None
-
-        key = f"{sym_id}_{period_enum}"
+        key = f"{spec.symbol_id}_{period_enum}"
         evt = threading.Event()
         self._bar_events[key] = evt
-
-        now_ms = int(time.time() * 1000)
-        minutes_per_bar = {
+        mins = {
             ProtoOATrendbarPeriod.M5: 5,
             ProtoOATrendbarPeriod.M15: 15,
             ProtoOATrendbarPeriod.H1: 60,
             ProtoOATrendbarPeriod.H4: 240,
         }.get(period_enum, 15)
 
-        lookback_bars = int(count * 1.65)
+        now_ms = int(time.time() * 1000)
+        lookback_ms = max(int(count * 2.2), count + 600) * mins * 60 * 1000
         req = ProtoOAGetTrendbarsReq()
         req.ctidTraderAccountId = self.account_id
-        req.symbolId = sym_id
+        req.symbolId = spec.symbol_id
         req.period = period_enum
-        req.fromTimestamp = now_ms - (lookback_bars * minutes_per_bar * 60 * 1000)
+        req.fromTimestamp = now_ms - lookback_ms
         req.toTimestamp = now_ms
         self._safe_send(req)
 
-        if evt.wait(timeout=10.0):
-            return self._bar_results.get(key)
-        return None
+        if not evt.wait(timeout=10.0):
+            return None
+        df = self._bar_results.get(key)
+        if df is None or df.empty:
+            return df
+        return df.iloc[:-1].tail(count)
+
+    def trail_breakeven_positions(self) -> None:
+        with self._lock:
+            snapshot = list(self.open_positions)
+
+        for pos in snapshot:
+            sym = pos["symbol"]
+            with self._lock:
+                spec = self.specs.get(sym)
+                bid = self._latest_bid.get(sym)
+                ask = self._latest_ask.get(sym)
+            if not spec or not bid or not ask:
+                continue
+
+            entry, sl, tp = pos["entry"], pos["sl"], pos["tp"]
+            direction = pos["direction"]
+            if not entry or not sl:
+                continue
+
+            pad = 0.5 * (10 ** (-spec.pip_position))
+            be = round(entry + (pad if direction == "BUY" else -pad), spec.digits)
+            if direction == "BUY":
+                risk_d = entry - sl
+                if risk_d <= 0 or bid < entry + 1.5 * risk_d or sl >= be:
+                    continue
+            else:
+                risk_d = sl - entry
+                if risk_d <= 0 or ask > entry - 1.5 * risk_d or sl <= be:
+                    continue
+
+            req = ProtoOAAmendPositionSLTPReq()
+            req.ctidTraderAccountId = self.account_id
+            req.positionId = int(pos["ticket"])
+            req.stopLoss = be
+            if tp > 0:
+                req.takeProfit = tp
+            self._safe_send(req)
+            with self._lock:
+                pos["sl"] = be
 
     def place_market_order(
         self,
         symbol: str,
         direction: str,
-        entry_price: float,
         stop_loss: float,
         take_profit: float,
         risk_pct: float = 1.0,
     ) -> dict:
-        sym_id = self.symbol_ids.get(symbol)
-        if not sym_id:
-            return {"ok": False, "error": f"Symbol {symbol} not mapped"}
+        with self._lock:
+            spec = self.specs.get(symbol)
+            bid = self._latest_bid.get(symbol)
+            ask = self._latest_ask.get(symbol)
+            equity = self.equity
+            if not spec:
+                return {"ok": False, "error": f"{symbol} not resolved"}
+            if not bid or not ask:
+                return {"ok": False, "error": f"No live quote for {symbol}"}
+            if spec.trading_mode != ProtoOATradingMode.ENABLED:
+                return {"ok": False, "error": f"{spec.broker_name} disabled"}
 
-        risk_usd = self.equity * (risk_pct / 100.0)
-        stop_dist = abs(entry_price - stop_loss)
-        if stop_dist <= 0:
-            return {"ok": False, "error": "Invalid stop distance"}
+            ref = ask if direction == "BUY" else bid
+            stop_dist = abs(ref - stop_loss)
+            tp_dist = abs(take_profit - ref)
+            if stop_dist <= 0 or tp_dist <= 0:
+                return {"ok": False, "error": "Invalid SL/TP distance"}
+            if (ask - bid) > stop_dist * self.max_spread_to_stop:
+                return {"ok": False, "error": "Spread too wide"}
 
-        if symbol == "GBPUSD":
-            lots = max(0.01, round(risk_usd / (stop_dist * 100000.0), 2))
-            volume_cents = int(lots * 10000000)
-        else:
-            lots = max(0.01, round(risk_usd / (stop_dist * 100.0), 2))
-            volume_cents = int(lots * 10000)
+            usd_to_acct = self._usd_to_account_rate()
+            if not usd_to_acct:
+                return {"ok": False, "error": "Missing USD conversion quote"}
 
-        volume_cents = self._clamp_vol(symbol, volume_cents)
-        rel_sl = int(round(abs(entry_price - stop_loss) * 100000))
-        rel_tp = int(round(abs(take_profit - entry_price) * 100000))
+            risk_acct = equity * (risk_pct / 100.0)
+            units = risk_acct / (stop_dist * usd_to_acct)
+            vol_cents = self._floor_volume(spec, int(units * 100))
+            if vol_cents is None:
+                return {"ok": False, "error": "Size below broker minVolume"}
 
-        self._last_order_result = {}
-        self._order_event = threading.Event()
+        msg_id = uuid.uuid4().hex
+        evt = threading.Event()
+        self._pending_orders[msg_id] = evt
 
         req = ProtoOANewOrderReq()
         req.ctidTraderAccountId = self.account_id
-        req.symbolId = sym_id
+        req.symbolId = spec.symbol_id
         req.orderType = ProtoOAOrderType.MARKET
-        req.tradeSide = ProtoOATradeSide.BUY if direction == "BUY" else ProtoOATradeSide.SELL
-        req.volume = volume_cents
-        req.relativeStopLoss = rel_sl
-        req.relativeTakeProfit = rel_tp
+        req.tradeSide = (
+            ProtoOATradeSide.BUY if direction == "BUY" else ProtoOATradeSide.SELL
+        )
+        req.volume = vol_cents
+        req.relativeStopLoss = int(round(stop_dist * 100000))
+        req.relativeTakeProfit = int(round(tp_dist * 100000))
         req.comment = "AFIS_v1_ALMS"
-        self._safe_send(req)
+        self._safe_send(req, client_msg_id=msg_id)
 
-        if self._order_event.wait(timeout=10.0) and self._last_order_result.get("ok"):
+        done = evt.wait(timeout=10.0)
+        self._pending_orders.pop(msg_id, None)
+        res = self._order_results.pop(msg_id, {})
+        if done and res.get("ok"):
             return {
                 "ok": True,
-                "ticket": self._last_order_result["ticket"],
-                "lots": lots,
-                "entry": self._last_order_result.get("entry") or entry_price,
+                "ticket": res["ticket"],
+                "lots": round(vol_cents / spec.lot_size, 4),
+                "volume": vol_cents,
+                "entry": res.get("entry") or ref,
             }
-        return {"ok": False, "error": self._last_order_result.get("error", "Order confirmation timeout")}
+        return {"ok": False, "error": res.get("error", "Order timeout")}
