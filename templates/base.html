@@ -12,9 +12,11 @@
   <link rel="stylesheet" href="/static/css/sidebar.css?v=2" />
   {% endif %}
   {% block page_css %}{% endblock %}
+  <link rel="stylesheet" href="{{ url_for('static', path='css/mobile_lock.css') }}">
   <script src="/static/js/theme.js?v=2" defer></script>
   <script src="/static/js/app.js?v=2" defer></script>
-</head>
+ </head>
+<script src="{{ url_for('static', path='js/mobile_lock.js') }}" defer></script>
 <body>
   <div class="topbar">
     <div class="nav-left">
