@@ -78,153 +78,109 @@
     display: flex !important;
   }
   </style>
-  
-  <style>
-  .modal, .popup, .dialog-backdrop, [data-modal], [role="dialog"] {
-    position: fixed;
-    inset: 0;
-    align-items: center;
-    justify-content: center;
-    animation: afisBackdropIn 220ms ease;
-  }
-  .modal > *, .popup > *, .dialog-backdrop > *, [data-modal] > * {
-    animation: afisPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  dialog[open] {
-    position: fixed;
-    margin: auto;
-    animation: afisPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  dialog::backdrop {
-    background: rgba(5, 8, 15, 0.62);
-    animation: afisBackdropIn 220ms ease;
-  }
-  #profile-sidebar {
-    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: transform;
-  }
-  main {
-    animation: afisBackdropIn 220ms ease;
-  }
-  button, a {
-    transition: transform 120ms ease, opacity 140ms ease;
-  }
-  button:active, a:active {
-    transform: scale(0.97);
-  }
-  @keyframes afisBackdropIn {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-  @keyframes afisPopIn {
-    from { opacity: 0; transform: translateY(18px) scale(0.93); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-  }
-  </style>
-  
+  <link rel="stylesheet" href="{{ url_for('
   <script src="/static/js/theme.js?v=2" defer></script>
   <script src="/static/js/app.js?v=2" defer></script>
+  <script>
+  (function () {
+    var POPUP_SEL = ".modal, .popup, .dialog-backdrop, [data-modal], [role='dialog']";
+    var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
 
-<script>
-(function () {
-  var POPUP_SEL = ".modal, .popup, .dialog-backdrop, [data-modal], [role='dialog']";
-  var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
-
-  function isVisible(el) {
-    if (!el || el.hidden) return false;
-    var cs = getComputedStyle(el);
-    return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
-  }
-
-  function closePopup(el) {
-    if (!el) return;
-    if (el.tagName === "DIALOG" && el.open && el.close) { el.close(); return; }
-
-    var closeBtn = el.querySelector(CLOSE_SEL);
-    if (closeBtn) { closeBtn.click(); return; }
-
-    var hadOpenClass = /\b(open|show|active|is-open)\b/.test(el.className || "");
-    if (hadOpenClass) {
-      el.classList.remove("open", "show", "active", "is-open");
-      el.style.removeProperty("display");
-    } else if (el.style.display && el.style.display !== "none") {
-      el.style.display = "none";
-    } else {
-      el.hidden = true;
-    }
-    el.setAttribute("aria-hidden", "true");
-  }
-
-  function findBackdrop(el) {
-    if (el.matches(POPUP_SEL)) return el;
-    var cs = getComputedStyle(el);
-    var full = el.offsetWidth >= innerWidth - 4 && el.offsetHeight >= innerHeight - 4;
-    return cs.position === "fixed" && full && el.id !== "mobile-only-gate" ? el : null;
-  }
-
-  document.addEventListener("click", function (e) {
-    var t = e.target;
-    if (t.closest(CLOSE_SEL)) return;
-
-    var backdrop = findBackdrop(t);
-    if (backdrop && isVisible(backdrop)) { closePopup(backdrop); return; }
-
-    if (t.tagName === "DIALOG" && t.open) {
-      var r = t.getBoundingClientRect();
-      var inside = e.clientX >= r.left && e.clientX <= r.right &&
-                   e.clientY >= r.top && e.clientY <= r.bottom;
-      if (!inside) t.close();
-    }
-  });
-})();
-</script>
-  
-<script>
-(function () {
-  function hideModal(el) {
-    if (!el) return;
-    if (el.tagName === "DIALOG" && el.open && el.close) {
-      el.close();
-      return;
-    }
-    el.hidden = true;
-    el.classList.remove("open", "show", "active", "is-open");
-    el.setAttribute("aria-hidden", "true");
-  }
-
-  document.addEventListener("click", function (e) {
-    var target = e.target;
-
-    if (target.matches(".modal, .popup, .dialog-backdrop, [data-modal]")) {
-      hideModal(target);
+    function isVisible(el) {
+      if (!el || el.hidden) return false;
+      var cs = getComputedStyle(el);
+      return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
     }
 
-    if (target.tagName === "DIALOG" && target.open) {
-      var r = target.getBoundingClientRect();
-      var inside =
-        e.clientX >= r.left && e.clientX <= r.right &&
-        e.clientY >= r.top && e.clientY <= r.bottom;
-      if (!inside) target.close();
+    function closePopup(el) {
+      if (!el) return;
+      if (el.tagName === "DIALOG" && el.open && el.close) { el.close(); return; }
+
+      var closeBtn = el.querySelector(CLOSE_SEL);
+      if (closeBtn) { closeBtn.click(); return; }
+
+      var hadOpenClass = /\b(open|show|active|is-open)\b/.test(el.className || "");
+      if (hadOpenClass) {
+        el.classList.remove("open", "show", "active", "is-open");
+        el.style.removeProperty("display");
+      } else if (el.style.display && el.style.display !== "none") {
+        el.style.display = "none";
+      } else {
+        el.hidden = true;
+      }
+      el.setAttribute("aria-hidden", "true");
     }
 
-    var sb = document.getElementById("profile-sidebar");
-    var openBtn = document.getElementById("sidebar-open");
-    if (sb && !sb.contains(target) && !(openBtn && openBtn.contains(target))) {
-      sb.classList.remove("open", "show", "active", "is-open");
+    function findBackdrop(el) {
+      if (el.matches(POPUP_SEL)) return el;
+      var cs = getComputedStyle(el);
+      var full = el.offsetWidth >= innerWidth - 4 && el.offsetHeight >= innerHeight - 4;
+      return cs.position === "fixed" && full && el.id !== "mobile-only-gate" ? el : null;
     }
 
-    document.querySelectorAll("details[open]").forEach(function (d) {
-      if (!d.contains(target)) d.removeAttribute("open");
+    document.addEventListener("click", function (e) {
+      var t = e.target;
+      if (t.closest(CLOSE_SEL)) return;
+
+      var backdrop = findBackdrop(t);
+      if (backdrop && isVisible(backdrop)) { closePopup(backdrop); return; }
+
+      if (t.tagName === "DIALOG" && t.open) {
+        var r = t.getBoundingClientRect();
+        var inside = e.clientX >= r.left && e.clientX <= r.right &&
+                     e.clientY >= r.top && e.clientY <= r.bottom;
+        if (!inside) t.close();
+      }
     });
-  });
+  })();
+  </script>
+  
+  <script>
+  (function () {
+    function hideModal(el) {
+      if (!el) return;
+      if (el.tagName === "DIALOG" && el.open && el.close) {
+        el.close();
+        return;
+      }
+      el.hidden = true;
+      el.classList.remove("open", "show", "active", "is-open");
+      el.setAttribute("aria-hidden", "true");
+    }
 
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") return;
-    document.querySelectorAll(".modal, .popup, [data-modal]").forEach(hideModal);
-    document.querySelectorAll("dialog[open]").forEach(hideModal);
-  });
-})();
-</script>
+    document.addEventListener("click", function (e) {
+      var target = e.target;
+
+      if (target.matches(".modal, .popup, .dialog-backdrop, [data-modal]")) {
+        hideModal(target);
+      }
+
+      if (target.tagName === "DIALOG" && target.open) {
+        var r = target.getBoundingClientRect();
+        var inside =
+          e.clientX >= r.left && e.clientX <= r.right &&
+          e.clientY >= r.top && e.clientY <= r.bottom;
+        if (!inside) target.close();
+      }
+
+      var sb = document.getElementById("profile-sidebar");
+      var openBtn = document.getElementById("sidebar-open");
+      if (sb && !sb.contains(target) && !(openBtn && openBtn.contains(target))) {
+        sb.classList.remove("open", "show", "active", "is-open");
+      }
+
+      document.querySelectorAll("details[open]").forEach(function (d) {
+        if (!d.contains(target)) d.removeAttribute("open");
+      });
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      document.querySelectorAll(".modal, .popup, [data-modal]").forEach(hideModal);
+      document.querySelectorAll("dialog[open]").forEach(hideModal);
+    });
+  })();
+  </script>
 </head>
   
 <body>
