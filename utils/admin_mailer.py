@@ -5,10 +5,12 @@ import urllib.request
 from email.message import EmailMessage
 from utils.app_settings import _sb_headers
 
+
 def _smtp_creds() -> tuple[str, str]:
     user = (os.getenv("SMTP_EMAIL") or os.getenv("GMAIL_USER") or "").strip()
     pwd = (os.getenv("SMTP_PASSWORD") or os.getenv("GMAIL_APP_PASSWORD") or "").strip()
     return user, pwd
+
 
 def list_license_users() -> list[dict[str, str]]:
     url, headers = _sb_headers()
@@ -34,6 +36,7 @@ def list_license_users() -> list[dict[str, str]]:
         except Exception:
             continue
     return []
+
 
 def send_license_email(recipients: list[str], subject: str, body: str) -> int:
     sender, password = _smtp_creds()
