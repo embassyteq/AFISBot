@@ -110,7 +110,8 @@ async def payment_submit(
     u_clean = username.strip().lower()
     e_clean = email.strip().lower()
     tx_clean = txid.strip().lower()
-    _, months, price_usd = PLANS.get(plan, PLANS["1"])
+    live_plans = get_live_plans()
+    _, months, price_usd = live_plans.get(plan, live_plans["1"])
 
     if not re.match(r"^[a-z0-9_.+-]+@[a-z0-9-]+\.[a-z0-9-.]+$", e_clean):
         return templates.TemplateResponse("payment.html", _payment_ctx(request, plan, network, flash_err="Please enter a valid email."))
@@ -151,7 +152,8 @@ async def renew_submit(request: Request, plan: str = Form("1"), network: str = F
     tx_clean = txid.strip().lower()
     if len(tx_clean) < 10:
         return RedirectResponse(url=f"/renew?plan={plan}&err=Invalid+TXID", status_code=303)
-    _, months, price_usd = PLANS.get(plan, PLANS["1"])
+    live_plans = get_live_plans()
+    _, months, price_usd = live_plans.get(plan, live_plans["1"])
     u_row = next(iter(cloud.client.table("afis_users").select("email").eq("username", user["username"]).execute().data or []), {})
     u_email = u_row.get("email", "")
     cloud.client.table("afis_payments").insert({
