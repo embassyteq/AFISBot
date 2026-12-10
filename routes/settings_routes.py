@@ -4,7 +4,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from routes.shared import get_base_context, get_current_user, log_admin_action, templates
 from utils.admin_mailer import list_license_users, send_license_email
-from utils.app_settings import get_billing_settings, save_billing_settings
+from utils.app_settings import get_live_plans, save_plan_prices
 from utils.sec_pay_sms import get_secret
 
 router = APIRouter()
@@ -23,15 +23,19 @@ def _valid_pin(admin_pin: str) -> bool:
 
 
 @router.get("/admin/settings")
-async def settings_page(request: Request, msg: str = ""):
+async def settings_page(request: Request, msg: str = "", plan: str = "1"):
     try:
         user = _require_owner(request)
         if not user:
             return RedirectResponse("/", status_code=303)
+        plans = get_live_plans()
+        sel = plan if plan in plans else "1"
         ctx = get_base_context(request, "AFISBot Settings", "Admin Settings", user)
         ctx.update({
             "license_status": "Unlimited [Lifetime]",
-            "cfg": get_billing_settings(),
+            "plans": plans,
+            "selected_plan": sel,
+            "prices": {k: v[2] for k, v in plans.items()},
             "recipients": list_license_users(),
             "flash": msg,
         })
@@ -43,25 +47,22 @@ async def settings_page(request: Request, msg: str = ""):
 @router.post("/admin/settings/billing")
 async def update_billing(
     request: Request,
-    license_price_usd: float = Form(...),
-    renew_price_usd: float = Form(...),
-    wallet_address: str = Form(...),
-    wallet_network: str = Form("TRC20"),
+    plan_key: str = Form("1"),
+    price_usd: float = Form(...),
     admin_pin: str = Form(...),
 ):
     user = _require_owner(request)
     if not user:
         return RedirectResponse("/", status_code=303)
     if not _valid_pin(admin_pin):
-        return RedirectResponse("/admin/settings?msg=Invalid+Admin+PIN", status_code=303)
-    save_billing_settings({
-        "license_price_usd": round(max(license_price_usd, 1.0), 2),
-        "renew_price_usd": round(max(renew_price_usd, 1.0), 2),
-        "wallet_address": wallet_address.strip(),
-        "wallet_network": wallet_network.strip() or "TRC20",
-    })
-    log_admin_action(user["username"], "UPDATED_BILLING_SETTINGS", "system", f"New=${license_price_usd:.2f} Renew=${renew_price_usd:.2f}")
-    return RedirectResponse("/admin/settings?msg=Billing+saved", status_code=303)
+        return RedirectResponse(f"/admin/settings?plan={plan_key}&msg=Invalid+Admin+PIN", status_code=303)
+    plans = get_live_plans()
+    key = plan_key if plan_key in plans else "1"
+    updated = {k: v[2] for k, v in plans.items()}
+    updated[key] = max(1, int(round(price_usd)))
+    save_plan_prices(updated)
+    log_admin_action(user["username"], "UPDATED_PLAN_PRICE", "system", f"{key}m=${updated[key]}")
+    return RedirectResponse(f"/admin/settings?plan={key}&msg=Plan+price+saved", status_code=303)
 
 
 @router.post("/admin/settings/email")
