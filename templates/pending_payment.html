@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/admin.css" />
+{% endblock %}
+{% block content %}
+
+<h2 class="sec-title">⏲️ Pending License Payments [{{ pending|length }}]</h2>
+
+{% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
+{% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
+{% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
+
+{% if copy_pw %}
+<div class="copy-card">
+  <div>
+    <span class="muted" style="display: block;">Generated Password for <strong>{{ copy_user }}</strong></span>
+    <code style="font-size: 15px; color: #4ade80;">{{ copy_pw }}</code>
+  </div>
+  <button type="button" class="copy-btn" onclick="navigator.clipboard.writeText('{{ copy_pw }}');this.textContent='✅ Copied';setTimeout(()=>this.textContent='📋 Copy',1800);">📋 Copy</button>
+</div>
+{% endif %}
+
+{% if pending %}
+  {% for p in pending %}
+  <details class="pay-accordion" open>
+    <summary>{{ "🔄 RENEWAL" if p.payment_type == "RENEWAL" else "🆕 NEW LICENSE" }} | User: {{ p.desired_username }} | {{ p.network }}</summary>
+    <div class="pay-body">
+      <p><strong>Amount:</strong> ${{ p.amount_usd or 15 }} ({{ p.plan_months or 1 }} Month)</p>
+      <p><strong>Email:</strong> {{ p.email or "N/A" }}</p>
+      <p><strong>Network:</strong> {{ p.network }}</p>
+      <p style="margin-bottom: 12px;"><strong>TXID:</strong> {{ p.txid }}</p>
+      <div class="grid-2">
+        <button type="button" class="btn-primary" onclick="openPinModal('{{ 'approve_renewal' if p.payment_type == 'RENEWAL' else 'approve_new' }}', {id: '{{ p.id }}'})">✅ Approve</button>
+        <button type="button" class="btn-secondary" onclick="openPinModal('decline_payment', {id: '{{ p.id }}'})">❌ Decline</button>
+      </div>
+    </div>
+  </details>
+  {% endfor %}
+{% else %}
+<div class="info-banner">No pending payments right now.</div>
+{% endif %}
+
+<hr class="divider" />
+
+<a class="btn-secondary" href="/admin">← Back to Admin</a>
+
+<div class="modal-backdrop" id="pinModal">
+  <div class="modal-box">
+    <div class="row-between" style="margin-bottom: 12px;">
+      <strong>🔐 Admin PIN Verification</strong>
+      <button type="button" class="icon-btn" onclick="document.getElementById('pinModal').classList.remove('open')">✕</button>
+    </div>
+    <form method="post" action="/admin/action">
+      <input type="hidden" name="action_type" id="pinActionType" />
+      <input type="hidden" name="payload_json" id="pinPayloadJson" />
+      <label class="field-label" for="adminPinInput">Enter Admin PIN</label>
+      <input type="password" name="admin_pin" id="adminPinInput" required autocomplete="off" />
+      <button type="submit" class="btn-primary">Confirm &amp; Execute</button>
+    </form>
+  </div>
+</div>
+
+<script>
+function openPinModal(act, obj) {
+  document.getElementById("pinActionType").value = act;
+  document.getElementById("pinPayloadJson").value = JSON.stringify(obj);
+  document.getElementById("adminPinInput").value = "";
+  document.getElementById("pinModal").classList.add("open");
+}
+</script>
+{% endblock %}
+
