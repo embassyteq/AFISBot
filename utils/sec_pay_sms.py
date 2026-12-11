@@ -41,6 +41,36 @@ def generate_strong_password(length: int = 9) -> str:
             return pw
 
 def _send_via_https_api(to_email: str, subject: str, body: str, from_email: str) -> tuple[bool, str] | None:
+    brevo_key = get_secret("BREVO_API_KEY").strip()
+    if brevo_key:
+        if not from_email:
+            return False, "Set SMTP_EMAIL in Railway Variables to your verified Brevo sender email."
+        payload = json.dumps({
+            "sender": {"name": "AFISBot Support", "email": from_email},
+            "to": [{"email": str(to_email).strip()}],
+            "subject": subject,
+            "textContent": body,
+        }).encode("utf-8")
+        brevo_url = "https://" + "https://brevo.com"
+        req = urllib.request.Request(
+            brevo_url,
+            data=payload,
+            headers={
+                "api-key": brevo_key,
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8.0) as resp:
+                if 200 <= resp.status < 300:
+                    return True, "Sent via Brevo"
+            return False, "Brevo API non-200 status"
+        except urllib.error.HTTPError as he:
+            detail = he.read().decode("utf-8", errors="ignore")[:160]
+            return False, f"Brevo HTTP {he.code}: {detail}"
+        except Exception as e:
+            return False, f"Brevo error: {e}"
+
     resend_key = get_secret("RESEND_API_KEY").strip()
     if resend_key:
         sender = (get_secret("RESEND_FROM_EMAIL") or from_email or "onboarding@resend.dev").strip()
@@ -50,8 +80,9 @@ def _send_via_https_api(to_email: str, subject: str, body: str, from_email: str)
             "subject": subject,
             "text": body,
         }).encode("utf-8")
+        resend_url = "https://" + "https://resend.com"
         req = urllib.request.Request(
-            "https://resend.com",
+            resend_url,
             data=payload,
             headers={
                 "Authorization": f"Bearer {resend_key}",
@@ -66,30 +97,6 @@ def _send_via_https_api(to_email: str, subject: str, body: str, from_email: str)
         except Exception as e:
             return False, f"Resend error: {e}"
 
-    brevo_key = get_secret("BREVO_API_KEY").strip()
-    if brevo_key and from_email:
-        payload = json.dumps({
-            "sender": {"name": "AFISBot Support", "email": from_email},
-            "to": [{"email": str(to_email).strip()}],
-            "subject": subject,
-            "textContent": body,
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            "https://brevo.com",
-            data=payload,
-            headers={
-                "api-key": brevo_key,
-                "Content-Type": "application/json",
-            },
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
-                if 200 <= resp.status < 300:
-                    return True, "Sent via Brevo"
-            return False, "Brevo API non-200 status"
-        except Exception as e:
-            return False, f"Brevo error: {e}"
-
     return None
 
 def send_afis_email(to_email: str, subject: str, body: str, timeout: float = 5.0) -> tuple[bool, str]:
@@ -99,7 +106,7 @@ def send_afis_email(to_email: str, subject: str, body: str, timeout: float = 5.0
         return api_res
 
     if not smtp_user or not smtp_pass:
-        return False, "Email not configured (set RESEND_API_KEY or SMTP_EMAIL + SMTP_APP_PASSWORD)."
+        return False, "Email not configured (set BREVO_API_KEY and SMTP_EMAIL in Railway Variables)."
 
     host = ".".join(("smtp", "gmail", "com"))
     msg = EmailMessage()
@@ -124,4 +131,3 @@ def send_afis_email(to_email: str, subject: str, body: str, timeout: float = 5.0
             return True, "Sent"
         except Exception as e_tls:
             return False, f"SMTP blocked/timed out ({e_ssl} | {e_tls})"
-
