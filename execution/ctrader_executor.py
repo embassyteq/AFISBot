@@ -193,7 +193,11 @@ class CTraderOpenAPIExecutor:
 
     def start(self) -> bool:
         with self._lock:
-            already_authed = self.tcp_connected and self.account_authed and self.client is not None
+            already_authed = (
+                self.tcp_connected
+                and self.account_authed
+                and self.client is not None
+            )
 
         if already_authed:
             self._safe_send_bootstrap()
@@ -300,7 +304,7 @@ class CTraderOpenAPIExecutor:
         }
 
     def _run_reactor(self):
-        self._bind_and_start_client()
+        reactor.callWhenRunning(self._bind_and_start_client)
         if not reactor.running:
             reactor.run(installSignalHandlers=False)
 
@@ -447,20 +451,22 @@ class CTraderOpenAPIExecutor:
         payload = Protobuf.extract(message)
         msg_id = getattr(message, "clientMsgId", "")
 
-        if isinstance(payload, ProtoOAErrorRes):
+        if isinstance(payload, (ProtoOAErrorRes, ProtoErrorRes)):
             code = getattr(payload, "errorCode", "") or "UNKNOWN"
+            desc = getattr(payload, "description", "") or ""
             stage = self._current_auth_stage()
             pf = classify_auth_error(stage, code)
+            detail = f"{pf.reason} ({desc})" if desc else pf.reason
             logging.error(
-                "cTrader preflight error stage=%s reason=%s wipe_token=%s",
+                "cTrader error stage=%s reason=%s wipe_token=%s",
                 pf.stage,
-                pf.reason,
+                detail,
                 pf.wipe_token,
             )
             with self._lock:
                 self.last_preflight = pf
-                self._auth_stage_error = pf.reason
-                self.last_error = pf.reason
+                self._auth_stage_error = detail
+                self.last_error = detail
 
         elif isinstance(payload, ProtoOAApplicationAuthRes):
             with self._lock:
