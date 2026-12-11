@@ -92,6 +92,7 @@ class CTraderOpenAPIExecutor:
 
         self._assets_by_id: Dict[int, str] = {}
         self._light_symbols: List[object] = []
+        self._light_by_id: Dict[int, object] = {}
         self.specs: Dict[str, SymbolSpec] = {}
         self._id_to_canonical: Dict[int, str] = {}
         self._fx_conv_id: Optional[int] = None
@@ -571,25 +572,37 @@ class CTraderOpenAPIExecutor:
         elif isinstance(payload, ProtoOASymbolsListRes):
             with self._lock:
                 self._light_symbols = list(payload.symbol)
+                self._light_by_id = {
+                    int(s.symbolId): s for s in self._light_symbols
+                }
             self._maybe_fetch_full_specs()
 
         elif isinstance(payload, ProtoOASymbolByIdRes):
             with self._lock:
                 for s in payload.symbol:
-                    canonical = self._id_to_canonical.get(int(s.symbolId))
+                    sid = int(s.symbolId)
+                    canonical = self._id_to_canonical.get(sid)
                     if not canonical:
                         continue
+                    light = self._light_by_id.get(sid)
+                    b_id = int(
+                        getattr(s, "baseAssetId", getattr(light, "baseAssetId", 0))
+                    )
+                    q_id = int(
+                        getattr(s, "quoteAssetId", getattr(light, "quoteAssetId", 0))
+                    )
+                    b_name = getattr(light, "symbolName", canonical)
                     self.specs[canonical] = SymbolSpec(
-                        symbol_id=int(s.symbolId),
-                        broker_name=getattr(s, "symbolName", canonical),
+                        symbol_id=sid,
+                        broker_name=getattr(s, "symbolName", b_name),
                         digits=int(s.digits),
                         pip_position=int(s.pipPosition),
                         lot_size=int(s.lotSize),
                         min_volume=int(s.minVolume),
                         step_volume=max(1, int(s.stepVolume)),
                         max_volume=int(getattr(s, "maxVolume", 10**12)),
-                        base_asset_id=int(s.baseAssetId),
-                        quote_asset_id=int(s.quoteAssetId),
+                        base_asset_id=b_id,
+                        quote_asset_id=q_id,
                         trading_mode=int(getattr(s, "tradingMode", 0)),
                     )
                 if self.specs:
