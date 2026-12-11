@@ -85,6 +85,12 @@
     <p class="muted" style="font-size: 12px; margin-top: 4px;">{{ ctrader_status_msg }}</p>
   {% endif %}
 </div>
+{% if ctrader_status == "CONNECTED" and not profile.ctrader_is_live %}
+<form method="post" action="/dashboard/test-demo-order" style="margin-top: 10px;">
+  <input type="hidden" name="symbol" value="GBPUSD" />
+  <button type="submit" class="btn-secondary" onclick="this.textContent='⏳ Testing Demo Order (GBPUSD)...';">🧪 Test Demo Order (0.01 Lot Round-Trip)</button>
+</form>
+{% endif %}
 {% if profile.ctrader_account_id and not profile.ctrader_access_token %}
 <p>Last credentials were rejected. Re-enter valid keys.</p>
 {% endif %}
@@ -120,7 +126,7 @@
     {% endfor %}
   </div>
 
-  <h3 class="sub-heading">3. 59-Day Backtest Performance</h3>
+    <h3 class="sub-heading">3. 59-Day Backtest Performance</h3>
   {% for item in scan_data.pairs %}
   <details class="support-accordion" {% if item.sym == "GBPUSD" %}open{% endif %}>
     <summary>📊 {{ item.sym }} 59-Day Stats [{{ item.bt_count }} Trades | Net: ${{ item.bt_net }}]</summary>
@@ -252,4 +258,3 @@
   </div>
 </div>
 {% endblock %}
-
