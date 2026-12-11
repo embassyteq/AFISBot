@@ -345,19 +345,26 @@ class LiveExecutionVerifier:
             spec = self.ex.specs.get(symbol)
             bid = self.ex._latest_bid.get(symbol)
             ask = self.ex._latest_ask.get(symbol)
-        if not spec or not bid or not ask:
-            return {"ok": False, "error": f"{symbol} spec or quote unavailable"}
+            equity = float(self.ex.equity)
+        if not spec or not bid or not ask or equity <= 0:
+            return {"ok": False, "error": f"{symbol} spec, quote, or equity unavailable"}
 
         pip = 10 ** (-spec.pip_position)
-        sl = round(ask - 50 * pip, spec.digits)
+        stop_dist = 50 * pip
+        sl = round(ask - stop_dist, spec.digits)
         tp = round(ask + 100 * pip, spec.digits)
+
+        acct_to_usd = self._acct_to_usd_rate() or 1.0
+        min_units = spec.min_volume / 100.0
+        min_risk_usd = min_units * stop_dist
+        needed_risk_pct = max(0.05, (min_risk_usd / (equity * acct_to_usd)) * 105.0)
 
         res = self.execute_verified_order(
             symbol=symbol,
             direction="BUY",
             stop_loss=sl,
             take_profit=tp,
-            risk_pct=0.01,
+            risk_pct=needed_risk_pct,
         )
         if not res.get("ok"):
             return res
