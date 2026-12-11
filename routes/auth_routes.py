@@ -20,8 +20,9 @@ async def home_page(request: Request):
     user = get_current_user(request)
     if user:
         return RedirectResponse(url="/dashboard", status_code=303)
+    wr = get_home_win_rate()
     ctx = get_base_context(request, "AFISBot", "AFISBot Home", None)
-    ctx.update({"win_rate_label": get_home_win_rate(), "error": None, "expiry_notice": None})
+    ctx.update({"win_rate": wr, "win_rate_label": wr, "error": None, "expiry_notice": None})
     return templates.TemplateResponse("login.html", ctx)
 
 @router.post("/login", response_class=HTMLResponse)
@@ -54,9 +55,11 @@ async def login_submit(request: Request, username: str = Form(...), password: st
             resp.set_cookie("afis_auth", tok, max_age=30 * 86400, httponly=True, samesite="lax")
             return resp
 
+    wr = get_home_win_rate()
     ctx = get_base_context(request, "AFISBot", "AFISBot Home", None)
     ctx.update({
-        "win_rate_label": get_home_win_rate(),
+        "win_rate": wr,
+        "win_rate_label": wr,
         "error": "Invalid username or password.",
         "expiry_notice": expiry_notice,
     })
