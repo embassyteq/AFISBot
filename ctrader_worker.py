@@ -3,6 +3,7 @@ import sys
 import time
 import logging
 from datetime import datetime, timezone
+from typing import Optional
 import pandas as pd
 import yfinance as yf
 
@@ -30,6 +31,7 @@ def _is_market_weekend(now_utc: datetime) -> bool:
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
+
 
 def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
     accounts = []
