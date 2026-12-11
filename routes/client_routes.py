@@ -1,4 +1,6 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote_plus
 import pandas as pd
 import yfinance as yf
 from fastapi import APIRouter, Request, Form
@@ -14,9 +16,10 @@ from routes.shared import (
 from utils.time_zone import format_local_dt, get_user_timezone
 from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
 from ai.setup_classifier import AFISShadowClassifier
+from execution.ctrader_executor import CTraderOpenAPIExecutor
+from execution.live_execution import LiveExecutionVerifier
 
 router = APIRouter()
-
 
 def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
     uname = user["username"]
@@ -143,7 +146,6 @@ async def expired_page(request: Request):
     )
     return templates.TemplateResponse("expired.html", ctx)
 
-
 @router.post("/dashboard/engine")
 async def toggle_engine(request: Request, bot_running: str = Form("1")):
     user = get_current_user(request)
@@ -160,7 +162,6 @@ async def toggle_engine(request: Request, bot_running: str = Form("1")):
             running, cfg.get("risk_per_trade_pct", 0.0)
         )
     return RedirectResponse(url="/dashboard", status_code=303)
-
 
 @router.post("/dashboard/risk")
 async def save_risk(
@@ -251,6 +252,60 @@ async def save_broker(
         status_code=303,
     )
 
+def _run_demo_order_check(profile: dict, symbol: str) -> dict:
+    ex = CTraderOpenAPIExecutor(
+        client_id=str(profile.get("ctrader_client_id") or "").strip(),
+        client_secret=str(profile.get("ctrader_client_secret") or "").strip(),
+        access_token=str(profile.get("ctrader_access_token") or "").strip(),
+        account_id=int(str(profile.get("ctrader_account_id") or "0").strip()),
+        is_live=False,
+    )
+    try:
+        val = ex.validate_credentials(timeout=20.0)
+        if not val.get("ok"):
+            return {"ok": False, "error": val.get("error", "Auth failed")}
+        if not ex.start():
+            return {"ok": False, "error": ex.last_error or "Symbol sync timeout"}
+        time.sleep(1.2)
+        verifier = LiveExecutionVerifier(executor=ex)
+        return verifier.run_demo_roundtrip_test(symbol=symbol)
+    finally:
+        ex.disconnect()
+
+@router.post("/dashboard/test-demo-order")
+async def test_demo_order(request: Request, symbol: str = Form("GBPUSD")):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    profile, _, _, _ = _get_profile_and_status(user)
+    if bool(profile.get("ctrader_is_live", False)):
+        return RedirectResponse(
+            url="/dashboard?warn=Demo+test+order+blocked+on+Live+account",
+            status_code=303,
+        )
+    if not (
+        profile.get("ctrader_client_id")
+        and profile.get("ctrader_client_secret")
+        and profile.get("ctrader_access_token")
+        and str(profile.get("ctrader_account_id", "")).strip().isdigit()
+    ):
+        return RedirectResponse(
+            url="/dashboard?warn=Configure+cTrader+Demo+keys+first",
+            status_code=303,
+        )
+
+    sym = symbol.upper() if symbol.upper() in ("GBPUSD", "XAUUSD") else "GBPUSD"
+    res = await asyncio.to_thread(_run_demo_order_check, profile, sym)
+    if not res.get("ok"):
+        msg = quote_plus(f"Demo Order Check Failed: {res.get('error', 'Unknown error')}")
+        return RedirectResponse(url=f"/dashboard?warn={msg}", status_code=303)
+
+    ok_msg = quote_plus(
+        f"Demo Order Verified ({res['broker_symbol']}): "
+        f"Ticket #{res['ticket']} • {res['lots']} lots @ {res['entry']} "
+        f"(SL {res['sl']} / TP {res['tp']}) — Closed cleanly"
+    )
+    return RedirectResponse(url=f"/dashboard?ok={ok_msg}", status_code=303)
 
 @router.post("/dashboard/telegram")
 async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
