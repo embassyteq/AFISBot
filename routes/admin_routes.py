@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote_plus
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -9,16 +10,40 @@ from utils.time_zone import format_local_dt
 
 router = APIRouter()
 
-
 def _require_owner(request: Request) -> dict | None:
     user = get_current_user(request)
     if not user or not user.get("is_owner"):
         return None
     return user
 
+def _admin_redirect(section: str = "", ok: str = "", warn: str = "", err: str = "", copy_u: str = "", copy_pw: str = "") -> RedirectResponse:
+    params = []
+    if section:
+        params.append(f"section={quote_plus(section)}")
+    if ok:
+        params.append(f"ok={quote_plus(ok)}")
+    if warn:
+        params.append(f"warn={quote_plus(warn)}")
+    if err:
+        params.append(f"err={quote_plus(err)}")
+    if copy_u:
+        params.append(f"copy_u={quote_plus(copy_u)}")
+    if copy_pw:
+        params.append(f"copy_pw={quote_plus(copy_pw)}")
+    qs = f"?{'&'.join(params)}" if params else ""
+    anchor = f"#sec-{section}" if section else ""
+    return RedirectResponse(url=f"/admin{qs}{anchor}", status_code=303)
 
 @router.get("/admin", response_class=HTMLResponse)
-async def admin_page(request: Request, ok: str = "", warn: str = "", err: str = "", copy_u: str = "", copy_pw: str = ""):
+async def admin_page(
+    request: Request,
+    section: str = "",
+    ok: str = "",
+    warn: str = "",
+    err: str = "",
+    copy_u: str = "",
+    copy_pw: str = "",
+):
     user = _require_owner(request)
     if not user:
         return RedirectResponse(url="/", status_code=303)
@@ -27,11 +52,17 @@ async def admin_page(request: Request, ok: str = "", warn: str = "", err: str = 
     users = [u for u in users_all if not u.get("is_owner")]
     ctx = get_base_context(request, "AFISBot Admin", "AFISBot Admin", user)
     ctx.update({
-        "license_status": "Unlimited [Lifetime]", "pending": pending, "users": users,
-        "flash_ok": ok, "flash_warn": warn, "flash_err": err, "copy_user": copy_u, "copy_pw": copy_pw,
+        "license_status": "Unlimited [Lifetime]",
+        "pending": pending,
+        "users": users,
+        "flash_section": section,
+        "flash_ok": ok,
+        "flash_warn": warn,
+        "flash_err": err,
+        "copy_user": copy_u,
+        "copy_pw": copy_pw,
     })
     return templates.TemplateResponse("admin.html", ctx)
-
 
 @router.get("/admin/users", response_class=HTMLResponse)
 async def admin_users_page(request: Request, ok: str = "", err: str = ""):
@@ -59,7 +90,6 @@ async def admin_users_page(request: Request, ok: str = "", err: str = ""):
     ctx = get_base_context(request, "Licensed Users", "Licensed Users", user)
     ctx.update({"license_status": "Unlimited [Lifetime]", "users": users, "flash_ok": ok, "flash_err": err})
     return templates.TemplateResponse("user_licence.html", ctx)
-
 
 @router.get("/admin/history", response_class=HTMLResponse)
 async def admin_history_page(request: Request, ok: str = "", err: str = ""):
@@ -94,10 +124,24 @@ async def admin_action_execute(
     if not user:
         return RedirectResponse(url="/", status_code=303)
 
+    section_map = {
+        "approve_new": "payments",
+        "approve_renewal": "payments",
+        "decline_payment": "payments",
+        "create_user_manual": "create",
+        "adjust_days": "adjust",
+        "retrieve_password": "password",
+        "delete_user": "delete",
+    }
+    sec = section_map.get(action_type, "")
+
     real_pin = get_secret("ADMIN_PIN").replace(" ", "")
     if not real_pin or admin_pin.replace(" ", "") != real_pin:
-        back = "/admin/users" if action_type in ("pause_user", "activate_user") else ("/admin/history" if "histor" in action_type else "/admin")
-        return RedirectResponse(url=f"{back}?err=Invalid+Admin+PIN", status_code=303)
+        if action_type in ("pause_user", "activate_user"):
+            return RedirectResponse(url="/admin/users?err=Invalid+Admin+PIN", status_code=303)
+        if "histor" in action_type:
+            return RedirectResponse(url="/admin/history?err=Invalid+Admin+PIN", status_code=303)
+        return _admin_redirect(section=sec, err="Invalid Admin PIN")
 
     data = json.loads(payload_json or "{}")
     now_utc = datetime.now(timezone.utc)
@@ -119,7 +163,7 @@ async def admin_action_execute(
             log_admin_action(actor, "ACCOUNT_CREATED_AND_APPROVED", uname, f"Approved {days}d | Email: {uemail}")
             if uemail:
                 send_afis_email(uemail, "Your AFISBot License Credentials", f"Username: {uname}\nPassword: {raw_pw}\nExpires: {exp[:16]} UTC")
-            return RedirectResponse(url=f"/admin?ok=Approved+{uname}&copy_u={uname}&copy_pw={raw_pw}", status_code=303)
+            return _admin_redirect(section="payments", ok=f"Approved {uname} (+{days} days)", copy_u=uname, copy_pw=raw_pw)
         else:
             u_row = next(iter(cloud.client.table("afis_users").select("expires_at").eq("username", uname).execute().data or []), {})
             base = now_utc
@@ -132,13 +176,13 @@ async def admin_action_execute(
             log_admin_action(actor, "PAYMENT_APPROVED_RENEWAL", uname, f"Added +{days}d | New Exp: {new_exp[:16]} UTC")
             if uemail:
                 send_afis_email(uemail, f"AFISBot Renewed (+{days} Days)", f"New Expiration: {new_exp[:16]} UTC")
-            return RedirectResponse(url=f"/admin?ok=Renewed+{uname}", status_code=303)
+            return _admin_redirect(section="payments", ok=f"Renewed {uname} (+{days} days)")
 
     elif action_type == "decline_payment":
         pay = next(iter(cloud.client.table("afis_payments").select("*").eq("id", data["id"]).execute().data or []), {})
         cloud.client.table("afis_payments").update({"status": "REJECTED"}).eq("id", pay["id"]).execute()
         log_admin_action(actor, "PAYMENT_DECLINED", pay.get("desired_username", ""), "Declined payment")
-        return RedirectResponse(url="/admin?warn=Payment+declined", status_code=303)
+        return _admin_redirect(section="payments", warn="Payment declined")
 
     elif action_type == "create_user_manual":
         uname, uemail, days = data["username"].strip().lower(), data["email"].strip().lower(), int(data.get("days") or 30)
@@ -147,7 +191,7 @@ async def admin_action_execute(
             if cloud.client and uemail else []
         )
         if email_taken:
-            return RedirectResponse(url="/admin?err=Email+already+registered", status_code=303)
+            return _admin_redirect(section="create", err="Email already registered")
         raw_pw = generate_strong_password(9)
         exp = (now_utc + timedelta(days=days)).isoformat()
         cloud.client.table("afis_users").upsert({
@@ -157,7 +201,7 @@ async def admin_action_execute(
         log_admin_action(actor, "ACCOUNT_CREATED", uname, f"Manual {days}d | Email: {uemail}")
         if data.get("send_mail") and uemail:
             send_afis_email(uemail, "Your AFISBot Login Credentials", f"Username: {uname}\nPassword: {raw_pw}\nExpires: {exp[:16]} UTC")
-        return RedirectResponse(url=f"/admin?ok=Created+{uname}&copy_u={uname}&copy_pw={raw_pw}", status_code=303)
+        return _admin_redirect(section="create", ok=f"Created account for {uname} ({days} days)", copy_u=uname, copy_pw=raw_pw)
 
     elif action_type == "adjust_days":
         uname, delta = data["username"], int(data["days"]) * (1 if data["mode"] == "add" else -1)
@@ -166,7 +210,8 @@ async def admin_action_execute(
         new_dt = base + timedelta(days=delta)
         cloud.client.table("afis_users").update({"expires_at": new_dt.isoformat(), "license_active": new_dt > now_utc}).eq("username", uname).execute()
         log_admin_action(actor, "INCREASE_LICENSE_DAYS" if delta > 0 else "DECREASE_LICENSE_DAYS", uname, f"Adjusted {delta} days")
-        return RedirectResponse(url=f"/admin?ok=Updated+{uname}+license", status_code=303)
+        verb = f"Added {abs(delta)}" if delta > 0 else f"Reduced {abs(delta)}"
+        return _admin_redirect(section="adjust", ok=f"{verb} days for {uname}")
 
     elif action_type == "retrieve_password":
         uname = data["username"]
@@ -176,13 +221,13 @@ async def admin_action_execute(
         log_admin_action(actor, "RETRIEVE_PASSWORD", uname, "Retrieved/Reset password")
         if data.get("send_mail") and u_row.get("email"):
             send_afis_email(u_row["email"], "Your AFISBot Password", f"Username: {uname}\nPassword: {pw}")
-        return RedirectResponse(url=f"/admin?ok=Password+ready+for+{uname}&copy_u={uname}&copy_pw={pw}", status_code=303)
+        return _admin_redirect(section="password", ok=f"Password ready for {uname}", copy_u=uname, copy_pw=pw)
 
     elif action_type == "delete_user":
         uname = data["username"]
         cloud.client.table("afis_users").delete().eq("username", uname).execute()
         log_admin_action(actor, "DELETED_USER", uname, f"Deleted {uname}")
-        return RedirectResponse(url=f"/admin?ok=Deleted+{uname}", status_code=303)
+        return _admin_redirect(section="delete", ok=f"Deleted user {uname}")
 
     elif action_type in ("pause_user", "activate_user"):
         uname, active = data["username"], (action_type == "activate_user")
@@ -199,3 +244,4 @@ async def admin_action_execute(
         return RedirectResponse(url="/admin/history?ok=All+histories+burned", status_code=303)
 
     return RedirectResponse(url="/admin", status_code=303)
+
