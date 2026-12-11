@@ -1,4 +1,5 @@
 import traceback
+from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 
@@ -9,21 +10,18 @@ from utils.sec_pay_sms import get_secret
 
 router = APIRouter()
 
-
 def _require_owner(request: Request) -> dict | None:
     user = get_current_user(request)
     if not user or not user.get("is_owner"):
         return None
     return user
 
-
 def _valid_pin(admin_pin: str) -> bool:
     real_pin = get_secret("ADMIN_PIN").replace(" ", "")
     return bool(real_pin and admin_pin.replace(" ", "") == real_pin)
 
-
 @router.get("/admin/settings")
-async def settings_page(request: Request, msg: str = "", plan: str = "1"):
+async def settings_page(request: Request, msg: str = "", plan: str = "1", section: str = ""):
     try:
         user = _require_owner(request)
         if not user:
@@ -38,6 +36,7 @@ async def settings_page(request: Request, msg: str = "", plan: str = "1"):
             "prices": {k: v[2] for k, v in plans.items()},
             "recipients": list_license_users(),
             "flash": msg,
+            "flash_section": section,
         })
         return templates.TemplateResponse("settings.html", ctx)
     except Exception:
@@ -55,15 +54,14 @@ async def update_billing(
     if not user:
         return RedirectResponse("/", status_code=303)
     if not _valid_pin(admin_pin):
-        return RedirectResponse(f"/admin/settings?plan={plan_key}&msg=Invalid+Admin+PIN", status_code=303)
+        return RedirectResponse(f"/admin/settings?plan={plan_key}&section=billing&msg=Invalid+Admin+PIN#sec-billing", status_code=303)
     plans = get_live_plans()
     key = plan_key if plan_key in plans else "1"
     updated = {k: v[2] for k, v in plans.items()}
     updated[key] = max(1, int(round(price_usd)))
     save_plan_prices(updated)
     log_admin_action(user["username"], "UPDATED_PLAN_PRICE", "system", f"{key}m=${updated[key]}")
-    return RedirectResponse(f"/admin/settings?plan={key}&msg=Plan+price+saved", status_code=303)
-
+    return RedirectResponse(f"/admin/settings?plan={key}&section=billing&msg=Plan+price+saved#sec-billing", status_code=303)
 
 @router.post("/admin/settings/email")
 async def email_users(
@@ -77,7 +75,7 @@ async def email_users(
     if not user:
         return RedirectResponse("/", status_code=303)
     if not _valid_pin(admin_pin):
-        return RedirectResponse("/admin/settings?msg=Invalid+Admin+PIN", status_code=303)
+        return RedirectResponse("/admin/settings?section=email&msg=Invalid+Admin+PIN#sec-email", status_code=303)
     users = list_license_users()
     emails = (
         sorted({u["email"] for u in users if u["email"]})
@@ -85,7 +83,8 @@ async def email_users(
         else ([target.strip()] if target.strip() else [])
     )
     if not emails:
-        return RedirectResponse("/admin/settings?msg=Selected+user+has+no+email", status_code=303)
+        return RedirectResponse("/admin/settings?section=email&msg=Selected+user+has+no+email#sec-email", status_code=303)
     count = send_license_email(emails, subject.strip(), body.strip())
     log_admin_action(user["username"], "SENT_ADMIN_EMAIL", target if target != "all" else "all_users", f"Sent={count} | {subject.strip()[:40]}")
-    return RedirectResponse(f"/admin/settings?msg=Sent+to+{count}+user(s)", status_code=303)
+    return RedirectResponse(f"/admin/settings?section=email&msg={quote_plus(f'Sent to {count} user(s)')}#sec-email", status_code=303)
+
