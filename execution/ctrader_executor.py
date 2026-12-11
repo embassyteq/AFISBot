@@ -14,12 +14,15 @@ from ctrader_open_api.messages.OpenApiCommonMessages_pb2 import *
 from ctrader_open_api.messages.OpenApiMessages_pb2 import *
 from ctrader_open_api.messages.OpenApiModelMessages_pb2 import *
 from twisted.internet import reactor
+from twisted.protocols.basic import Int32StringReceiver
 
 from execution.preflight_check import (
     PreflightResult,
     classify_auth_error,
     classify_demo_id,
 )
+
+Int32StringReceiver.MAX_LENGTH = 10 * 1024 * 1024
 
 @dataclass
 class SymbolSpec:
