@@ -6,7 +6,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from routes.shared import get_base_context, get_current_user, log_admin_action, templates
 from utils.admin_mailer import list_license_users, send_license_email_batch
-from utils.app_settings import get_live_plans, save_plan_prices
+from utils.app_settings import get_billing_settings, save_plan_prices, save_plan_tags
 from utils.sec_pay_sms import get_secret
 
 router = APIRouter()
@@ -27,14 +27,16 @@ async def settings_page(request: Request, msg: str = "", plan: str = "1", sectio
         user = _require_owner(request)
         if not user:
             return RedirectResponse("/", status_code=303)
-        plans = get_live_plans()
+        billing = get_billing_settings()
+        plans = billing["plans"]
         sel = plan if plan in plans else "1"
         ctx = get_base_context(request, "AFISBot Settings", "Admin Settings", user)
         ctx.update({
             "license_status": "Unlimited [Lifetime]",
             "plans": plans,
             "selected_plan": sel,
-            "prices": {k: v[2] for k, v in plans.items()},
+            "prices": billing["prices"],
+            "tags": billing["tags"],
             "recipients": list_license_users(),
             "flash": msg,
             "flash_section": section,
@@ -56,13 +58,33 @@ async def update_billing(
         return RedirectResponse("/", status_code=303)
     if not _valid_pin(admin_pin):
         return RedirectResponse(f"/admin/settings?plan={plan_key}&section=billing&msg=Invalid+Admin+PIN#sec-billing", status_code=303)
-    plans = get_live_plans()
-    key = plan_key if plan_key in plans else "1"
-    updated = {k: v[2] for k, v in plans.items()}
+    billing = get_billing_settings()
+    key = plan_key if plan_key in billing["plans"] else "1"
+    updated = dict(billing["prices"])
     updated[key] = max(1, int(round(price_usd)))
     save_plan_prices(updated)
     log_admin_action(user["username"], "UPDATED_PLAN_PRICE", "system", f"{key}m=${updated[key]}")
     return RedirectResponse(f"/admin/settings?plan={key}&section=billing&msg=Plan+price+saved#sec-billing", status_code=303)
+
+@router.post("/admin/settings/writeup")
+async def update_writeup(
+    request: Request,
+    plan_key: str = Form("1"),
+    plan_tag: str = Form(""),
+    admin_pin: str = Form(...),
+):
+    user = _require_owner(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    if not _valid_pin(admin_pin):
+        return RedirectResponse(f"/admin/settings?plan={plan_key}&section=writeup&msg=Invalid+Admin+PIN#sec-writeup", status_code=303)
+    billing = get_billing_settings()
+    key = plan_key if plan_key in billing["plans"] else "1"
+    updated_tags = dict(billing["tags"])
+    updated_tags[key] = plan_tag.strip()[:40]
+    save_plan_tags(updated_tags)
+    log_admin_action(user["username"], "UPDATED_PLAN_WRITEUP", "system", f"{key}m=[{updated_tags[key]}]")
+    return RedirectResponse(f"/admin/settings?plan={key}&section=writeup&msg=Plan+write-up+saved#sec-writeup", status_code=303)
 
 @router.post("/admin/settings/email")
 async def email_users(
@@ -92,7 +114,7 @@ async def email_users(
             timeout=20.0,
         )
     except asyncio.TimeoutError:
-        count, err = 0, "Mail request timed out (Railway blocks SMTP ports — add RESEND_API_KEY in Railway Variables)"
+        count, err = 0, "Mail request timed out"
     except Exception as exc:
         count, err = 0, str(exc)
 
@@ -102,4 +124,3 @@ async def email_users(
     else:
         status_msg = f"⚠️ Mail failed: {err or 'Check email settings'}"
     return RedirectResponse(f"/admin/settings?section=email&msg={quote_plus(status_msg)}#sec-email", status_code=303)
-
