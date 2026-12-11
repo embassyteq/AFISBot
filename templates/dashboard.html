@@ -191,19 +191,19 @@
       <button type="button" class="icon-btn" onclick="document.getElementById('riskModal').classList.remove('open');">✕</button>
     </div>
     <form method="post" action="/dashboard/risk">
-      <label class="field-label">Risk Per Trade [%]</label>
+      <label class="field-label">Risk Per Trade [%] [50% Max]</label>
       <input type="number" step="0.1" name="risk_per_trade_pct" value="{{ cfg.risk_per_trade_pct }}" required />
 
       <label class="field-label">Risk/Reward [1:5 Max]</label>
       <input type="number" step="0.1" name="min_rr" value="{{ cfg.min_rr }}" required />
 
-      <label class="field-label">Max Trades / Day</label>
+      <label class="field-label">Max Trades / Day [5 Max]</label>
       <input type="number" name="max_daily_trades" value="{{ cfg.max_daily_trades }}" required />
 
-      <label class="field-label">Max Open Trades</label>
+      <label class="field-label">Max Open Trades [5 Max]</label>
       <input type="number" name="max_open_trades" value="{{ cfg.max_open_trades }}" required />
 
-      <label class="field-label">Daily Loss Limit [%]</label>
+      <label class="field-label">Daily Loss Limit [%] [100% Max]</label>
       <input type="number" step="0.5" name="daily_loss_limit_pct" value="{{ cfg.daily_loss_limit_pct }}" required />
 
       {% if profile.ctrader_account_id and not profile.ctrader_access_token %}
