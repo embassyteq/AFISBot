@@ -14,6 +14,7 @@ from core.alms_engine import evaluate_alms_setup
 from ai.setup_classifier import AFISShadowClassifier
 from risk.safety_guard import AFISSafetyGuard
 from execution.ctrader_executor import CTraderOpenAPIExecutor
+from execution.live_execution import LiveExecutionVerifier
 from data.cloud_sync import AFISCloudSync
 from utils.telegram_alert import send_telegram_signal
 
@@ -26,14 +27,12 @@ logging.basicConfig(
 
 RENEW_WINDOW_SECONDS = 5 * 86400
 
-
 def _is_market_weekend(now_utc: datetime) -> bool:
     return (
         (now_utc.weekday() == 4 and now_utc.hour >= 21)
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
-
 
 def _update_broker_telemetry(
     cloud: AFISCloudSync, username: str, fields: dict
@@ -60,7 +59,6 @@ def _token_needs_renewal(u: dict) -> bool:
         return remaining <= RENEW_WINDOW_SECONDS
     except Exception:
         return True
-
 
 def _attempt_token_renewal(
     cloud: AFISCloudSync,
@@ -138,7 +136,6 @@ def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
         ):
             accounts.append(row)
     return accounts
-
 
 def load_licensed_telegram_recipients(cloud: AFISCloudSync) -> list[dict]:
     recipients = []
@@ -264,7 +261,6 @@ def scan_public_market_signals(
                     sent_cache[key] = now_ts
         except Exception as e:
             logging.warning(f"Public scanner warning ({sym}): {e}")
-
 
 def sync_closed_ctrader_trades(
     cloud: AFISCloudSync, active_tickets: set, pnl_map: dict
@@ -458,6 +454,35 @@ def run_ctrader_cloud_loop():
                     continue
 
                 ex = executors[acc_key]
+                raw_msg = str(u.get("ctrader_status_msg") or "")
+                if raw_msg.startswith("DEMO_TEST:"):
+                    test_sym = (
+                        "XAUUSD" if "XAUUSD" in raw_msg.upper() else "GBPUSD"
+                    )
+                    rt = LiveExecutionVerifier(executor=ex).run_demo_roundtrip_test(
+                        symbol=test_sym
+                    )
+                    if rt.get("ok"):
+                        done_msg = (
+                            f"✅ Demo Test Verified ({rt['broker_symbol']}): "
+                            f"#{rt['ticket']} • {rt['lots']}L @ {rt['entry']} "
+                            f"(SL {rt['sl']} / TP {rt['tp']}) — Closed cleanly"
+                        )
+                    else:
+                        done_msg = f"❌ Demo Test Failed ({test_sym}): {rt.get('error')}"
+                    logging.info("[%s] %s", uname, done_msg)
+                    _update_broker_telemetry(
+                        cloud,
+                        uname,
+                        {
+                            "ctrader_status": "CONNECTED",
+                            "ctrader_status_msg": done_msg,
+                            "ctrader_equity": round(float(ex.equity), 2),
+                            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                    continue
+
                 if weekend:
                     _update_broker_telemetry(
                         cloud,
@@ -607,6 +632,6 @@ def run_ctrader_cloud_loop():
             logging.error(f"Worker cycle error: {loop_err}")
             time.sleep(15)
 
-
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
+
