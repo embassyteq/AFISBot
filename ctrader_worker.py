@@ -2,7 +2,7 @@ import os
 import sys
 import time
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import pandas as pd
 import yfinance as yf
@@ -24,12 +24,16 @@ logging.basicConfig(
     force=True,
 )
 
+RENEW_WINDOW_SECONDS = 5 * 86400
+
+
 def _is_market_weekend(now_utc: datetime) -> bool:
     return (
         (now_utc.weekday() == 4 and now_utc.hour >= 21)
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
+
 
 def _update_broker_telemetry(
     cloud: AFISCloudSync, username: str, fields: dict
@@ -43,16 +47,75 @@ def _update_broker_telemetry(
     except Exception as e:
         logging.warning(f"Telemetry update warning [{username}]: {e}")
 
+def _token_needs_renewal(u: dict) -> bool:
+    rt = str(u.get("ctrader_refresh_token") or "").strip()
+    if not rt:
+        return False
+    exp_raw = str(u.get("ctrader_token_expires_at") or "").strip()
+    if not exp_raw:
+        return True
+    try:
+        exp_dt = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
+        remaining = (exp_dt - datetime.now(timezone.utc)).total_seconds()
+        return remaining <= RENEW_WINDOW_SECONDS
+    except Exception:
+        return True
+
+
+def _attempt_token_renewal(
+    cloud: AFISCloudSync,
+    u: dict,
+    ex: CTraderOpenAPIExecutor,
+) -> bool:
+    uname = u["username"]
+    rt = str(u.get("ctrader_refresh_token") or "").strip()
+    if not rt:
+        return False
+
+    res = ex.refresh_access_token(rt, timeout=20.0)
+    if not res.get("ok"):
+        logging.warning(
+            "Token refresh failed [%s]: %s", uname, res.get("error")
+        )
+        return False
+
+    new_at = res["access_token"].strip()
+    new_rt = (res.get("refresh_token") or rt).strip()
+    expires_in = int(res.get("expires_in") or 2628000)
+    new_exp = (
+        datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+    ).isoformat()
+
+    u["ctrader_access_token"] = new_at
+    u["ctrader_refresh_token"] = new_rt
+    u["ctrader_token_expires_at"] = new_exp
+    ex.access_token = new_at
+
+    if getattr(ex, "_cred_sig", None) is not None:
+        cid, csec, _, is_live = ex._cred_sig
+        ex._cred_sig = (cid, csec, new_at, is_live)
+
+    _update_broker_telemetry(
+        cloud,
+        uname,
+        {
+            "ctrader_access_token": new_at,
+            "ctrader_refresh_token": new_rt,
+            "ctrader_token_expires_at": new_exp,
+            "ctrader_status_msg": "Token auto-renewed (30-day cycle)",
+        },
+    )
+    logging.info(
+        "Auto-renewed cTrader token [%s], valid until %s", uname, new_exp
+    )
+    return True
+
 def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
     accounts = []
     now_utc = datetime.now(timezone.utc)
     if not cloud.client:
         return accounts
-    res = (
-        cloud.client.table("afis_users")
-        .select("*")
-        .execute()
-    )
+    res = cloud.client.table("afis_users").select("*").execute()
     for row in res.data or []:
         is_own = bool(row.get("is_owner", False))
         if not is_own:
@@ -64,14 +127,18 @@ def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
                 )
                 if exp <= now_utc:
                     continue
+        has_token = bool(
+            row.get("ctrader_access_token") or row.get("ctrader_refresh_token")
+        )
         if (
             row.get("ctrader_client_id")
             and row.get("ctrader_client_secret")
-            and row.get("ctrader_access_token")
+            and has_token
             and str(row.get("ctrader_account_id", "")).strip().isdigit()
         ):
             accounts.append(row)
     return accounts
+
 
 def load_licensed_telegram_recipients(cloud: AFISCloudSync) -> list[dict]:
     recipients = []
@@ -198,6 +265,7 @@ def scan_public_market_signals(
         except Exception as e:
             logging.warning(f"Public scanner warning ({sym}): {e}")
 
+
 def sync_closed_ctrader_trades(
     cloud: AFISCloudSync, active_tickets: set, pnl_map: dict
 ) -> None:
@@ -236,12 +304,10 @@ def _connect_and_verify_user(
     uname = u["username"]
     raw_acc_key = str(u["ctrader_account_id"]).strip()
     is_live = bool(u.get("ctrader_is_live", False))
-    cred_sig = (
-        u["ctrader_client_id"].strip(),
-        u["ctrader_client_secret"].strip(),
-        u["ctrader_access_token"].strip(),
-        is_live,
-    )
+    cid = u["ctrader_client_id"].strip()
+    csec = u["ctrader_client_secret"].strip()
+    tok = (u.get("ctrader_access_token") or "").strip()
+    cred_sig = (cid, csec, tok, is_live)
 
     old_ex = executors.get(raw_acc_key)
     if old_ex and getattr(old_ex, "_cred_sig", None) != cred_sig:
@@ -251,6 +317,10 @@ def _connect_and_verify_user(
 
     if raw_acc_key in executors:
         ex = executors[raw_acc_key]
+        if _token_needs_renewal(u):
+            if _attempt_token_renewal(cloud, u, ex):
+                ex.disconnect()
+                ex.start()
         if not ex.authenticated:
             if not ex.start():
                 _update_broker_telemetry(
@@ -266,13 +336,20 @@ def _connect_and_verify_user(
         return raw_acc_key
 
     ex = CTraderOpenAPIExecutor(
-        client_id=cred_sig[0],
-        client_secret=cred_sig[1],
-        access_token=cred_sig[2],
+        client_id=cid,
+        client_secret=csec,
+        access_token=tok,
         account_id=int(raw_acc_key),
         is_live=is_live,
     )
+    if not tok or _token_needs_renewal(u):
+        _attempt_token_renewal(cloud, u, ex)
+
     val = ex.validate_credentials(timeout=25.0)
+    if not val.get("ok") and val.get("wipe_token"):
+        if _attempt_token_renewal(cloud, u, ex):
+            val = ex.validate_credentials(timeout=25.0)
+
     if not val.get("ok"):
         ex.disconnect()
         upd = {
@@ -282,6 +359,7 @@ def _connect_and_verify_user(
         }
         if val.get("wipe_token"):
             upd["ctrader_access_token"] = ""
+            upd["ctrader_refresh_token"] = ""
         _update_broker_telemetry(cloud, uname, upd)
         logging.warning(
             "Preflight rejected [%s] stage=%s reason=%s wipe_token=%s",
@@ -304,7 +382,7 @@ def _connect_and_verify_user(
             cloud, uname, {"ctrader_account_id": resolved_key}
         )
 
-    ex._cred_sig = cred_sig
+    ex._cred_sig = (cid, csec, ex.access_token.strip(), is_live)
     executors[resolved_key] = ex
     guards[resolved_key] = AFISSafetyGuard(
         risk_per_trade_pct=float(user_cfg["risk_per_trade_pct"])
@@ -338,7 +416,9 @@ def _connect_and_verify_user(
             "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
         },
     )
-    logging.info("Connected ctid=%s [%s] (%s)", resolved_key, uname, val.get("id_note"))
+    logging.info(
+        "Connected ctid=%s [%s] (%s)", resolved_key, uname, val.get("id_note")
+    )
     return resolved_key
 
 def run_ctrader_cloud_loop():
@@ -526,6 +606,7 @@ def run_ctrader_cloud_loop():
         except Exception as loop_err:
             logging.error(f"Worker cycle error: {loop_err}")
             time.sleep(15)
+
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
