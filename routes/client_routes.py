@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote_plus
 import pandas as pd
 import yfinance as yf
 from fastapi import APIRouter, Request, Form
@@ -16,6 +17,18 @@ from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
 from ai.setup_classifier import AFISShadowClassifier
 
 router = APIRouter()
+
+def _dash_redirect(section: str = "", ok: str = "", warn: str = "") -> RedirectResponse:
+    params = []
+    if section:
+        params.append(f"section={quote_plus(section)}")
+    if ok:
+        params.append(f"ok={quote_plus(ok)}")
+    if warn:
+        params.append(f"warn={quote_plus(warn)}")
+    qs = f"?{'&'.join(params)}" if params else ""
+    anchor = f"#sec-{section}" if section else ""
+    return RedirectResponse(url=f"/dashboard{qs}{anchor}", status_code=303)
 
 def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
     uname = user["username"]
@@ -61,6 +74,7 @@ def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
 async def dashboard_page(
     request: Request,
     all: str = "1",
+    section: str = "",
     ok: str = "",
     warn: str = "",
     scan_data: dict | None = None,
@@ -106,6 +120,7 @@ async def dashboard_page(
             "db_connected": cloud.is_connected(),
             "trades": trades,
             "show_all": show_all,
+            "flash_section": section,
             "flash_ok": ok,
             "flash_warn": warn,
             "scan_data": scan_data,
@@ -157,7 +172,10 @@ async def toggle_engine(request: Request, bot_running: str = Form("1")):
         cloud.update_control_state(
             running, cfg.get("risk_per_trade_pct", 0.0)
         )
-    return RedirectResponse(url="/dashboard", status_code=303)
+    return _dash_redirect(
+        section="engine",
+        ok="Engine started" if running else "Engine paused",
+    )
 
 @router.post("/dashboard/risk")
 async def save_risk(
@@ -188,7 +206,7 @@ async def save_risk(
         cloud.update_control_state(
             new_cfg["bot_running"], new_cfg["risk_per_trade_pct"]
         )
-    return RedirectResponse(url="/dashboard?ok=Settings+Updated", status_code=303)
+    return _dash_redirect(section="risk", ok="Risk settings updated")
 
 @router.post("/dashboard/broker")
 async def save_broker(
@@ -212,15 +230,9 @@ async def save_broker(
     is_live = ctrader_is_live == "1"
 
     if not cid or not csec or not tok or not acc_clean:
-        return RedirectResponse(
-            url="/dashboard?warn=Fill+in+all+cTrader+fields",
-            status_code=303,
-        )
+        return _dash_redirect(section="broker", warn="Fill in all cTrader fields")
     if not acc_clean.isdigit():
-        return RedirectResponse(
-            url="/dashboard?warn=Account+ID+must+be+numeric",
-            status_code=303,
-        )
+        return _dash_redirect(section="broker", warn="Account ID must be numeric")
 
     exp_iso = (
         datetime.now(timezone.utc) + timedelta(seconds=2628000)
@@ -243,38 +255,7 @@ async def save_broker(
         payload,
         is_owner=bool(user.get("is_owner", False)),
     )
-    return RedirectResponse(
-        url="/dashboard?ok=Keys+saved+for+worker+check",
-        status_code=303,
-    )
-
-@router.post("/dashboard/test-demo-order")
-async def test_demo_order(request: Request, symbol: str = Form("GBPUSD")):
-    user = get_current_user(request)
-    if not user:
-        return RedirectResponse(url="/", status_code=303)
-    profile, _, _, _ = _get_profile_and_status(user)
-    if bool(profile.get("ctrader_is_live", False)):
-        return RedirectResponse(
-            url="/dashboard?warn=Demo+test+order+blocked+on+Live+account",
-            status_code=303,
-        )
-    if str(profile.get("ctrader_status") or "").upper() != "CONNECTED":
-        return RedirectResponse(
-            url="/dashboard?warn=Wait+for+Cloud+Status+CONNECTED+first",
-            status_code=303,
-        )
-
-    sym = symbol.upper() if symbol.upper() in ("GBPUSD", "XAUUSD") else "GBPUSD"
-    cloud.update_user_settings(
-        user["username"],
-        {"ctrader_status_msg": f"DEMO_TEST:{sym} (Queued on cloud worker...)"},
-        is_owner=bool(user.get("is_owner", False)),
-    )
-    return RedirectResponse(
-        url=f"/dashboard?ok=Queued+{sym}+demo+round-trip+check+—+refresh+in+60s+to+see+result+in+Cloud+Status",
-        status_code=303,
-    )
+    return _dash_redirect(section="broker", ok="Keys saved for worker check")
 
 @router.post("/dashboard/telegram")
 async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
@@ -286,9 +267,7 @@ async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
         {"telegram_chat_id": telegram_chat_id.replace(" ", "").strip()},
         is_owner=bool(user.get("is_owner", False)),
     )
-    return RedirectResponse(
-        url="/dashboard?ok=Telegram+Chat+ID+saved", status_code=303
-    )
+    return _dash_redirect(section="engine", ok="Telegram Chat ID saved")
 
 @router.post("/dashboard/scan", response_class=HTMLResponse)
 async def run_scanner(request: Request):
@@ -397,6 +376,6 @@ async def run_scanner(request: Request):
 
     best = max(qualified, key=lambda x: x["rr"]) if qualified else None
     return await dashboard_page(
-        request, scan_data={"best": best, "pairs": pairs_out}
+        request, section="scan", scan_data={"best": best, "pairs": pairs_out}
     )
 
