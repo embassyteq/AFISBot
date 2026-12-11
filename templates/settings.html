@@ -24,6 +24,23 @@
     <button class="settings-btn" type="submit">💾 Save Price</button>
   </form>
 
+  <form id="sec-writeup" class="settings-card js-pin-form" method="post" action="/admin/settings/writeup">
+    <h2>🏷️ Subscription Plan Write-Up</h2>
+    {% if flash and flash_section == "writeup" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
+    <label for="tag_plan_key">Choose Subscription Plan</label>
+    <select id="tag_plan_key" name="plan_key">
+      {% for k, info in plans.items() %}
+      <option value="{{ k }}" data-tag="{{ tags[k] }}" {% if k == selected_plan %}selected{% endif %}>{{ info[0] }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="plan_tag">Badge / Write-Up Text (leave blank for none)</label>
+    <input id="plan_tag" name="plan_tag" type="text" maxlength="40" value="{{ tags[selected_plan] }}">
+
+    <input type="hidden" name="admin_pin" value="">
+    <button class="settings-btn" type="submit">💾 Save Write-Up</button>
+  </form>
+
   <form id="sec-email" class="settings-card js-pin-form" method="post" action="/admin/settings/email">
     <h2>📧 Email License Users</h2>
     {% if flash and flash_section == "email" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
@@ -68,6 +85,15 @@
     planSel.addEventListener("change", function () {
       var opt = planSel.options[planSel.selectedIndex];
       if (opt && opt.dataset.price) priceInput.value = opt.dataset.price;
+    });
+  }
+
+  var tagPlanSel = document.getElementById("tag_plan_key");
+  var tagInput = document.getElementById("plan_tag");
+  if (tagPlanSel && tagInput) {
+    tagPlanSel.addEventListener("change", function () {
+      var opt = tagPlanSel.options[tagPlanSel.selectedIndex];
+      if (opt && opt.dataset.tag !== undefined) tagInput.value = opt.dataset.tag;
     });
   }
 
@@ -116,4 +142,3 @@
 })();
 </script>
 {% endblock %}
-
