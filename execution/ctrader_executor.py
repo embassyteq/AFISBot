@@ -13,6 +13,12 @@ from ctrader_open_api.messages.OpenApiMessages_pb2 import *
 from ctrader_open_api.messages.OpenApiModelMessages_pb2 import *
 from twisted.internet import reactor
 
+from AFISBot.execution.preflight_check import (
+    PreflightResult,
+    classify_auth_error,
+    classify_demo_id,
+)
+
 
 @dataclass
 class SymbolSpec:
@@ -73,6 +79,7 @@ class CTraderOpenAPIExecutor:
         self._allowed_accounts: Dict[int, bool] = {}
         self._auth_stage_error: Optional[str] = None
         self.last_error: Optional[str] = None
+        self.last_preflight: Optional[PreflightResult] = None
 
         self.equity = 0.0
         self.money_digits = 2
@@ -125,8 +132,16 @@ class CTraderOpenAPIExecutor:
             self._allowed_accounts.clear()
             self._auth_stage_error = None
             self.last_error = None
+            self.last_preflight = None
             if clear_specs:
                 self.specs.clear()
+
+    def _current_auth_stage(self) -> str:
+        if not self.app_authed:
+            return "app_auth"
+        if not self.token_authed:
+            return "account_list"
+        return "account_id"
 
     def start(self) -> bool:
         self._reset_auth_state(clear_specs=True)
@@ -159,9 +174,25 @@ class CTraderOpenAPIExecutor:
 
     def validate_credentials(self, timeout: float = 15.0) -> dict:
         if not self.client_id.strip() or not self.client_secret.strip():
-            return {"ok": False, "stage": "app", "error": "Missing app keys"}
+            pf = classify_auth_error("app_auth", "MISSING_APP_KEYS")
+            self.last_preflight = pf
+            return {
+                "ok": False,
+                "stage": pf.stage,
+                "error": pf.reason,
+                "wipe_token": pf.wipe_token,
+                "resolved_ctid": None,
+            }
         if not self.access_token.strip() or self.account_id <= 0:
-            return {"ok": False, "stage": "token", "error": "Bad token/id"}
+            pf = classify_auth_error("account_list", "MISSING_TOKEN_OR_ID")
+            self.last_preflight = pf
+            return {
+                "ok": False,
+                "stage": pf.stage,
+                "error": pf.reason,
+                "wipe_token": pf.wipe_token,
+                "resolved_ctid": None,
+            }
 
         self._reset_auth_state(clear_specs=False)
         self.client.setConnectedCallback(self._on_connected)
@@ -177,23 +208,36 @@ class CTraderOpenAPIExecutor:
         while time.time() < deadline:
             with self._lock:
                 if self.account_authed:
-                    return {"ok": True, "stage": "account", "error": None}
+                    pf = self.last_preflight
+                    return {
+                        "ok": True,
+                        "stage": "account_id",
+                        "error": None,
+                        "wipe_token": False,
+                        "resolved_ctid": self.account_id,
+                        "id_note": pf.reason if pf else "matched_ctid",
+                    }
                 err = self._auth_stage_error or self.last_error
+                pf = self.last_preflight
             if err:
-                stage = (
-                    "app"
-                    if not self.app_authed
-                    else ("token" if not self.token_authed else "account")
-                )
-                return {"ok": False, "stage": stage, "error": err}
+                stage = pf.stage if pf else self._current_auth_stage()
+                return {
+                    "ok": False,
+                    "stage": stage,
+                    "error": pf.reason if pf else err,
+                    "wipe_token": pf.wipe_token if pf else (stage != "account_id"),
+                    "resolved_ctid": pf.resolved_ctid if pf else None,
+                }
             time.sleep(0.25)
 
-        stage = (
-            "app"
-            if not self.app_authed
-            else ("token" if not self.token_authed else "account")
-        )
-        return {"ok": False, "stage": stage, "error": "Validation timeout"}
+        stage = self._current_auth_stage()
+        return {
+            "ok": False,
+            "stage": stage,
+            "error": "Validation timeout",
+            "wipe_token": False,
+            "resolved_ctid": None,
+        }
 
     def _run_reactor(self):
         self.client.startService()
@@ -213,7 +257,7 @@ class CTraderOpenAPIExecutor:
             self.token_authed = False
             self.account_authed = False
             self.authenticated = False
-        logging.warning(f"Disconnected from cTrader: {reason}")
+        logging.warning("Disconnected from cTrader")
 
     @staticmethod
     def _norm(name: str) -> str:
@@ -335,12 +379,19 @@ class CTraderOpenAPIExecutor:
         msg_id = getattr(message, "clientMsgId", "")
 
         if isinstance(payload, ProtoOAErrorRes):
-            err = (
-                f"{getattr(payload, 'errorCode', '')}: "
-                f"{getattr(payload, 'description', '')}"
+            code = getattr(payload, "errorCode", "") or "UNKNOWN"
+            stage = self._current_auth_stage()
+            pf = classify_auth_error(stage, code)
+            logging.error(
+                "cTrader preflight error stage=%s reason=%s wipe_token=%s",
+                pf.stage,
+                pf.reason,
+                pf.wipe_token,
             )
-            logging.error(f"cTrader error: {err}")
-            self.last_error = err
+            with self._lock:
+                self.last_preflight = pf
+                self._auth_stage_error = pf.reason
+                self.last_error = pf.reason
 
         elif isinstance(payload, ProtoOAApplicationAuthRes):
             with self._lock:
@@ -350,19 +401,38 @@ class CTraderOpenAPIExecutor:
             self.client.send(req)
 
         elif isinstance(payload, ProtoOAGetAccountListByAccessTokenRes):
-            allowed = {
-                int(a.ctidTraderAccountId): bool(getattr(a, "isLive", False))
+            rows = [
+                {
+                    "ctidTraderAccountId": int(a.ctidTraderAccountId),
+                    "traderLogin": getattr(a, "traderLogin", None),
+                    "isLive": bool(getattr(a, "isLive", False)),
+                }
                 for a in payload.ctidTraderAccount
+            ]
+            allowed = {
+                r["ctidTraderAccountId"]: r["isLive"] for r in rows
             }
+            pf = classify_demo_id(self.account_id, rows)
             with self._lock:
                 self.token_authed = True
                 self._allowed_accounts = allowed
-            if self.account_id not in allowed:
-                self._auth_stage_error = "account_id not linked to token"
+                self.last_preflight = pf
+
+            if pf.resolved_ctid is None:
+                self._auth_stage_error = pf.reason
                 return
+
+            if pf.reason == "broker_login_given":
+                logging.info(
+                    "Resolved broker login to ctidTraderAccountId=%s",
+                    pf.resolved_ctid,
+                )
+                self.account_id = pf.resolved_ctid
+
             if allowed[self.account_id] != self.is_live:
                 self._auth_stage_error = "demo/live mode mismatch"
                 return
+
             req = ProtoOAAccountAuthReq()
             req.ctidTraderAccountId = self.account_id
             req.accessToken = self.access_token
