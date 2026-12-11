@@ -76,6 +76,10 @@
       <span class="muted">Last Scan</span>
       <span style="font-size: 12.5px;">{{ ctrader_last_scan }}</span>
     </div>
+    <div class="row-between" style="margin-bottom: 4px;">
+      <span class="muted">30-Day Auto-Renew</span>
+      <span style="font-size: 12.5px;">{{ "🟢 Active" if ctrader_auto_renew else "⚪ Off (Manual 30d)" }}</span>
+    </div>
   {% endif %}
   {% if ctrader_status_msg %}
     <p class="muted" style="font-size: 12px; margin-top: 4px;">{{ ctrader_status_msg }}</p>
@@ -116,7 +120,7 @@
     {% endfor %}
   </div>
 
-    <h3 class="sub-heading">3. 59-Day Backtest Performance</h3>
+  <h3 class="sub-heading">3. 59-Day Backtest Performance</h3>
   {% for item in scan_data.pairs %}
   <details class="support-accordion" {% if item.sym == "GBPUSD" %}open{% endif %}>
     <summary>📊 {{ item.sym }} 59-Day Stats [{{ item.bt_count }} Trades | Net: ${{ item.bt_net }}]</summary>
@@ -231,6 +235,9 @@
       <label class="field-label">Account Access Token</label>
       <input type="password" name="ctrader_access_token" value="{{ profile.ctrader_access_token or '' }}" />
 
+      <label class="field-label">Refresh Token [Optional • Auto-Renews Every 30d]</label>
+      <input type="password" name="ctrader_refresh_token" value="{{ profile.ctrader_refresh_token or '' }}" />
+
       <label class="field-label">cTrader Account ID [Numeric]</label>
       <input type="text" name="ctrader_account_id" value="{{ profile.ctrader_account_id or '' }}" />
 
@@ -245,3 +252,4 @@
   </div>
 </div>
 {% endblock %}
+
