@@ -4,6 +4,35 @@
 {% endblock %}
 {% block content %}
 
+<div id="sec-cluster">
+  <h2 class="sec-title">🖥️ Live Cluster Monitor</h2>
+  <div class="copy-card" style="flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 12px;">
+    <div class="row-between">
+      <span class="muted">Active Railway Shards</span>
+      <strong>{{ "🟢 " ~ cluster.shard_count ~ " Online" if cluster.shard_count > 0 else "🔴 0 Online" }}</strong>
+    </div>
+    <div class="row-between">
+      <span class="muted">Connected Terminals</span>
+      <strong>{{ cluster.connected_count }} ({{ cluster.live_count }} Live · {{ cluster.demo_count }} Demo)</strong>
+    </div>
+    <div class="row-between">
+      <span class="muted">Total System Equity</span>
+      <strong style="color: #4ade80;">${{ "{:,.2f}".format(cluster.total_equity) }}</strong>
+    </div>
+    {% if cluster.shards %}
+    <hr class="divider" style="margin: 4px 0;" />
+    {% for s in cluster.shards %}
+    <div class="row-between" style="font-size: 12.5px;">
+      <span class="muted">Shard {{ s.index }}/{{ cluster.shard_count }} (<code>{{ s.worker_id[-12:] }}</code>)</span>
+      <span>{{ s.accounts }} acct{{ "" if s.accounts == 1 else "s" }} · {{ s.age_s }}s ago</span>
+    </div>
+    {% endfor %}
+    {% endif %}
+  </div>
+</div>
+
+<hr class="divider" />
+
 <div id="sec-payments">
   <h2 class="sec-title">Pending License Payments</h2>
   {% if flash_section == "payments" %}
