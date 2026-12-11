@@ -82,6 +82,9 @@ class CTraderOpenAPIExecutor:
         self.last_error: Optional[str] = None
         self.last_preflight: Optional[PreflightResult] = None
 
+        self._refresh_evt: Optional[threading.Event] = None
+        self._refresh_result: Optional[dict] = None
+
         self.equity = 0.0
         self.money_digits = 2
         self.deposit_asset_id: Optional[int] = None
@@ -209,6 +212,63 @@ class CTraderOpenAPIExecutor:
         if not self.specs:
             missing.append("symbol_specs")
         return ",".join(missing) or "ready"
+
+    def refresh_access_token(
+        self, refresh_token: str, timeout: float = 20.0
+    ) -> dict:
+        rt = (refresh_token or "").strip()
+        if not rt:
+            return {"ok": False, "error": "missing_refresh_token"}
+
+        with self._lock:
+            already_app = (
+                self.tcp_connected
+                and self.app_authed
+                and self.client is not None
+            )
+
+        if not already_app:
+            self._reset_auth_state(clear_specs=False)
+            if not reactor.running:
+                threading.Thread(
+                    target=self._run_reactor, daemon=True
+                ).start()
+            else:
+                reactor.callFromThread(self._bind_and_start_client)
+
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                with self._lock:
+                    if self.app_authed:
+                        already_app = True
+                        break
+                    err = self._auth_stage_error or self.last_error
+                if err:
+                    return {"ok": False, "error": err}
+                time.sleep(0.2)
+
+        if not already_app:
+            return {"ok": False, "error": "app_auth_timeout_before_refresh"}
+
+        evt = threading.Event()
+        with self._lock:
+            self._refresh_evt = evt
+            self._refresh_result = None
+
+        req = ProtoOARefreshTokenReq()
+        req.refreshToken = rt
+        self._safe_send(req)
+
+        done = evt.wait(timeout=timeout)
+        with self._lock:
+            self._refresh_evt = None
+            res = self._refresh_result or {}
+            self._refresh_result = None
+
+        if done and res.get("ok"):
+            self.access_token = res["access_token"]
+            return res
+        return {"ok": False, "error": res.get("error", "refresh_timeout")}
 
     def start(self) -> bool:
         with self._lock:
@@ -499,16 +559,33 @@ class CTraderOpenAPIExecutor:
                 pf.wipe_token,
             )
             with self._lock:
+                if self._refresh_evt is not None:
+                    self._refresh_result = {"ok": False, "error": detail}
+                    self._refresh_evt.set()
+                    return
                 self.last_preflight = pf
                 self._auth_stage_error = detail
                 self.last_error = detail
 
+        elif isinstance(payload, ProtoOARefreshTokenRes):
+            with self._lock:
+                self._refresh_result = {
+                    "ok": True,
+                    "access_token": str(getattr(payload, "accessToken", "")),
+                    "refresh_token": str(getattr(payload, "refreshToken", "")),
+                    "expires_in": int(getattr(payload, "expiresIn", 2628000)),
+                }
+                if self._refresh_evt is not None:
+                    self._refresh_evt.set()
+
         elif isinstance(payload, ProtoOAApplicationAuthRes):
             with self._lock:
                 self.app_authed = True
-            req = ProtoOAGetAccountListByAccessTokenReq()
-            req.accessToken = self.access_token
-            self._send_now(req)
+                refresh_pending = self._refresh_evt is not None
+            if not refresh_pending:
+                req = ProtoOAGetAccountListByAccessTokenReq()
+                req.accessToken = self.access_token
+                self._send_now(req)
 
         elif isinstance(payload, ProtoOAGetAccountListByAccessTokenRes):
             rows = [
