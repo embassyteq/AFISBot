@@ -8,7 +8,7 @@
 {% block content %}
 <section class="settings-wrap">
   <form id="sec-billing" class="settings-card js-pin-form" method="post" action="/admin/settings/billing">
-    <h2>💎 Subscription Plan Price</h2>
+    <h3>💎 Subscription Plan Price</h3>
     {% if flash and flash_section == "billing" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
     <label for="plan_key">Choose Subscription Plan</label>
     <select id="plan_key" name="plan_key">
@@ -25,7 +25,7 @@
   </form>
 
   <form id="sec-writeup" class="settings-card js-pin-form" method="post" action="/admin/settings/writeup">
-    <h2>🏷️ Subscription Plan Write-Up</h2>
+    <h3>🏷️ Subscription Plan Write-Up</h3>
     {% if flash and flash_section == "writeup" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
     <label for="tag_plan_key">Choose Subscription Plan</label>
     <select id="tag_plan_key" name="plan_key">
@@ -42,7 +42,7 @@
   </form>
 
   <form id="sec-email" class="settings-card js-pin-form" method="post" action="/admin/settings/email">
-    <h2>📧 Email License Users</h2>
+    <h3>📧 Email License Users</h3>
     {% if flash and flash_section == "email" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
     <label for="target">Recipient</label>
     <select id="target" name="target">
