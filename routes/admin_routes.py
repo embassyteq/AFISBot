@@ -16,7 +16,15 @@ def _require_owner(request: Request) -> dict | None:
         return None
     return user
 
-def _admin_redirect(section: str = "", ok: str = "", warn: str = "", err: str = "", copy_u: str = "", copy_pw: str = "") -> RedirectResponse:
+def _admin_redirect(
+    path: str = "/admin",
+    section: str = "",
+    ok: str = "",
+    warn: str = "",
+    err: str = "",
+    copy_u: str = "",
+    copy_pw: str = "",
+) -> RedirectResponse:
     params = []
     if section:
         params.append(f"section={quote_plus(section)}")
@@ -31,8 +39,8 @@ def _admin_redirect(section: str = "", ok: str = "", warn: str = "", err: str = 
     if copy_pw:
         params.append(f"copy_pw={quote_plus(copy_pw)}")
     qs = f"?{'&'.join(params)}" if params else ""
-    anchor = f"#sec-{section}" if section else ""
-    return RedirectResponse(url=f"/admin{qs}{anchor}", status_code=303)
+    anchor = f"#sec-{section}" if (section and path == "/admin") else ""
+    return RedirectResponse(url=f"{path}{qs}{anchor}", status_code=303)
 
 def _build_cluster_stats(users_all: list[dict]) -> dict:
     now_utc = datetime.now(timezone.utc)
@@ -119,6 +127,31 @@ async def admin_page(
     })
     return templates.TemplateResponse("admin.html", ctx)
 
+@router.get("/admin/pending", response_class=HTMLResponse)
+async def admin_pending_page(
+    request: Request,
+    ok: str = "",
+    warn: str = "",
+    err: str = "",
+    copy_u: str = "",
+    copy_pw: str = "",
+):
+    user = _require_owner(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    pending = cloud.client.table("afis_payments").select("*").eq("status", "PENDING").order("id", desc=True).execute().data or []
+    ctx = get_base_context(request, "Pending Payments", "Pending Payments", user)
+    ctx.update({
+        "license_status": "Unlimited [Lifetime]",
+        "pending": pending,
+        "flash_ok": ok,
+        "flash_warn": warn,
+        "flash_err": err,
+        "copy_user": copy_u,
+        "copy_pw": copy_pw,
+    })
+    return templates.TemplateResponse("pending_payment.html", ctx)
+
 @router.get("/admin/users", response_class=HTMLResponse)
 async def admin_users_page(request: Request, ok: str = "", err: str = ""):
     user = _require_owner(request)
@@ -180,18 +213,18 @@ async def admin_action_execute(
         return RedirectResponse(url="/", status_code=303)
 
     section_map = {
-        "approve_new": "payments",
-        "approve_renewal": "payments",
-        "decline_payment": "payments",
         "create_user_manual": "create",
         "adjust_days": "adjust",
         "retrieve_password": "password",
         "delete_user": "delete",
     }
     sec = section_map.get(action_type, "")
+    is_payment_act = action_type in ("approve_new", "approve_renewal", "decline_payment")
 
     real_pin = get_secret("ADMIN_PIN").replace(" ", "")
     if not real_pin or admin_pin.replace(" ", "") != real_pin:
+        if is_payment_act:
+            return _admin_redirect(path="/admin/pending", err="Invalid Admin PIN")
         if action_type in ("pause_user", "activate_user"):
             return RedirectResponse(url="/admin/users?err=Invalid+Admin+PIN", status_code=303)
         if "histor" in action_type:
@@ -218,7 +251,7 @@ async def admin_action_execute(
             log_admin_action(actor, "ACCOUNT_CREATED_AND_APPROVED", uname, f"Approved {days}d | Email: {uemail}")
             if uemail:
                 send_afis_email(uemail, "Your AFISBot License Credentials", f"Username: {uname}\nPassword: {raw_pw}\nExpires: {exp[:16]} UTC")
-            return _admin_redirect(section="payments", ok=f"Approved {uname} (+{days} days)", copy_u=uname, copy_pw=raw_pw)
+            return _admin_redirect(path="/admin/pending", ok=f"Approved {uname} (+{days} days)", copy_u=uname, copy_pw=raw_pw)
         else:
             u_row = next(iter(cloud.client.table("afis_users").select("expires_at").eq("username", uname).execute().data or []), {})
             base = now_utc
@@ -231,13 +264,13 @@ async def admin_action_execute(
             log_admin_action(actor, "PAYMENT_APPROVED_RENEWAL", uname, f"Added +{days}d | New Exp: {new_exp[:16]} UTC")
             if uemail:
                 send_afis_email(uemail, f"AFISBot Renewed (+{days} Days)", f"New Expiration: {new_exp[:16]} UTC")
-            return _admin_redirect(section="payments", ok=f"Renewed {uname} (+{days} days)")
+            return _admin_redirect(path="/admin/pending", ok=f"Renewed {uname} (+{days} days)")
 
     elif action_type == "decline_payment":
         pay = next(iter(cloud.client.table("afis_payments").select("*").eq("id", data["id"]).execute().data or []), {})
         cloud.client.table("afis_payments").update({"status": "REJECTED"}).eq("id", pay["id"]).execute()
         log_admin_action(actor, "PAYMENT_DECLINED", pay.get("desired_username", ""), "Declined payment")
-        return _admin_redirect(section="payments", warn="Payment declined")
+        return _admin_redirect(path="/admin/pending", warn="Payment declined")
 
     elif action_type == "create_user_manual":
         uname, uemail, days = data["username"].strip().lower(), data["email"].strip().lower(), int(data.get("days") or 30)
