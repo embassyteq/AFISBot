@@ -250,6 +250,19 @@ def _connect_and_verify_user(
         guards.pop(raw_acc_key, None)
 
     if raw_acc_key in executors:
+        ex = executors[raw_acc_key]
+        if not ex.authenticated:
+            if not ex.start():
+                _update_broker_telemetry(
+                    cloud,
+                    uname,
+                    {
+                        "ctrader_status": "REJECTED",
+                        "ctrader_status_msg": f"Symbol sync failed ({ex.last_error or 'timeout'})",
+                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+                return None
         return raw_acc_key
 
     ex = CTraderOpenAPIExecutor(
@@ -259,7 +272,7 @@ def _connect_and_verify_user(
         account_id=int(raw_acc_key),
         is_live=is_live,
     )
-    val = ex.validate_credentials(timeout=15.0)
+    val = ex.validate_credentials(timeout=25.0)
     if not val.get("ok"):
         ex.disconnect()
         upd = {
@@ -291,8 +304,13 @@ def _connect_and_verify_user(
             cloud, uname, {"ctrader_account_id": resolved_key}
         )
 
+    ex._cred_sig = cred_sig
+    executors[resolved_key] = ex
+    guards[resolved_key] = AFISSafetyGuard(
+        risk_per_trade_pct=float(user_cfg["risk_per_trade_pct"])
+    )
+
     if not ex.start():
-        ex.disconnect()
         _update_broker_telemetry(
             cloud,
             uname,
@@ -303,18 +321,13 @@ def _connect_and_verify_user(
             },
         )
         logging.warning(
-            "Bootstrap failed after auth [%s] ctid=%s reason=%s",
+            "Bootstrap pending [%s] ctid=%s reason=%s",
             uname,
             resolved_key,
             ex.last_error or "bootstrap_timeout",
         )
         return None
 
-    ex._cred_sig = cred_sig
-    executors[resolved_key] = ex
-    guards[resolved_key] = AFISSafetyGuard(
-        risk_per_trade_pct=float(user_cfg["risk_per_trade_pct"])
-    )
     _update_broker_telemetry(
         cloud,
         uname,
