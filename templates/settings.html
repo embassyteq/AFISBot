@@ -7,10 +7,9 @@
 
 {% block content %}
 <section class="settings-wrap">
-  {% if flash %}<p class="settings-flash">{{ flash }}</p>{% endif %}
-
-  <form class="settings-card js-pin-form" method="post" action="/admin/settings/billing">
+  <form id="sec-billing" class="settings-card js-pin-form" method="post" action="/admin/settings/billing">
     <h2>💎 Subscription Plan Price</h2>
+    {% if flash and flash_section == "billing" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
     <label for="plan_key">Choose Subscription Plan</label>
     <select id="plan_key" name="plan_key">
       {% for k, info in plans.items() %}
@@ -25,8 +24,9 @@
     <button class="settings-btn" type="submit">💾 Save Price</button>
   </form>
 
-  <form class="settings-card js-pin-form" method="post" action="/admin/settings/email">
+  <form id="sec-email" class="settings-card js-pin-form" method="post" action="/admin/settings/email">
     <h2>📧 Email License Users</h2>
+    {% if flash and flash_section == "email" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
     <label for="target">Recipient</label>
     <select id="target" name="target">
       <option value="all">All Licensed Users [{{ recipients|length }}]</option>
@@ -107,6 +107,13 @@
     closePinModal();
     targetForm.submit();
   });
+
+  var sec = "{{ flash_section or '' }}";
+  if (sec) {
+    var target = document.getElementById("sec-" + sec);
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 })();
 </script>
 {% endblock %}
+
