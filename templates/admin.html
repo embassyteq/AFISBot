@@ -34,8 +34,8 @@
 <hr class="divider" />
 
 <div class="grid-2">
-  <a href="/admin/users" class="btn-secondary">👥 Licensed [{{ users|length }}]</a>
   <a href="/admin/pending" class="btn-secondary">⏲️ Pending [{{ pending|length }}]</a>
+  <a href="/admin/users" class="btn-secondary">👥 Licensed [{{ users|length }}]</a>
 </div>
 
 <hr class="divider" />
@@ -242,4 +242,3 @@ function submitDeleteUser() {
 })();
 </script>
 {% endblock %}
-
