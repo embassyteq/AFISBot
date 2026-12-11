@@ -68,13 +68,22 @@ async def logout():
     resp.delete_cookie("afis_auth")
     return resp
 
-def _payment_ctx(request: Request, plan: str, network: str, flash_ok: str = "", flash_err: str = "") -> dict:
+def _payment_ctx(
+    request: Request,
+    plan: str,
+    network: str,
+    flash_ok: str = "",
+    flash_err: str = "",
+    title: str = "AFISBot License",
+    header_title: str = "AFISBot License",
+    user: dict | None = None,
+) -> dict:
     live_plans = get_live_plans()
     p_key = plan if plan in live_plans else "1"
     net = network if network in NETWORKS else NETWORKS[0]
     _, _, price_usd = live_plans[p_key]
     wallet = get_secret("TRON_WALLET_ADDRESS" if "TRC20" in net else "EVM_WALLET_ADDRESS").strip()
-    ctx = get_base_context(request, "AFISBot License", "AFISBot License", None)
+    ctx = get_base_context(request, title, header_title, user)
     ctx.update({
         "plan_options": {k: v[0] for k, v in live_plans.items()},
         "selected_plan": p_key,
@@ -144,10 +153,19 @@ async def renew_page(request: Request, plan: str = "1", network: str = NETWORKS[
     user = get_current_user(request)
     if not user:
         return RedirectResponse(url="/", status_code=303)
-    u_row = next(iter(cloud.client.table("afis_users").select("email, expires_at").eq("username", user["username"]).execute().data or []), {})
-    exp_disp = format_local_dt(u_row["expires_at"]) if u_row.get("expires_at") else "Not Set"
-    ctx = _payment_ctx(request, plan, network, flash_ok=ok, flash_err=err)
-    ctx.update({"title": "Renew License", "header_title": "Renew License", "user": user, "user_email": u_row.get("email", ""), "exp_display": exp_disp})
+    ctx = _payment_ctx(
+        request,
+        plan,
+        network,
+        flash_ok=ok,
+        flash_err=err,
+        title="Renew License",
+        header_title="Renew License",
+        user=user,
+    )
+    profile = ctx.get("profile") or {}
+    exp_disp = format_local_dt(profile["expires_at"]) if profile.get("expires_at") else "Not Set"
+    ctx["exp_display"] = exp_disp
     return templates.TemplateResponse("renew.html", ctx)
 
 @router.post("/renew")
@@ -169,4 +187,3 @@ async def renew_submit(request: Request, plan: str = Form("1"), network: str = F
     }).execute()
     log_admin_action(user["username"], "SELF_RENEWAL_SUBMITTED", user["username"], f"Submitted {30*months}-day renewal | TXID: {tx_clean} | By Who: User")
     return RedirectResponse(url="/renew?ok=Renewal+submitted+for+verification", status_code=303)
-
