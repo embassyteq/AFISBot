@@ -23,6 +23,14 @@ logging.basicConfig(
     force=True,
 )
 
+
+def _is_market_weekend(now_utc: datetime) -> bool:
+    return (
+        (now_utc.weekday() == 4 and now_utc.hour >= 21)
+        or now_utc.weekday() == 5
+        or (now_utc.weekday() == 6 and now_utc.hour < 21)
+    )
+
 def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
     accounts = []
     now_utc = datetime.now(timezone.utc)
@@ -45,10 +53,11 @@ def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
             row.get("ctrader_client_id")
             and row.get("ctrader_client_secret")
             and row.get("ctrader_access_token")
-            and str(row.get("ctrader_account_id", "")).isdigit()
+            and str(row.get("ctrader_account_id", "")).strip().isdigit()
         ):
             accounts.append(row)
     return accounts
+
 
 def load_licensed_telegram_recipients(cloud: AFISCloudSync) -> list[dict]:
     recipients = []
@@ -203,6 +212,87 @@ def sync_closed_ctrader_trades(
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
 
+
+def _connect_and_verify_user(
+    cloud: AFISCloudSync,
+    u: dict,
+    user_cfg: dict,
+    executors: dict,
+    guards: dict,
+) -> Optional[str]:
+    uname = u["username"]
+    raw_acc_key = str(u["ctrader_account_id"]).strip()
+    is_live = bool(u.get("ctrader_is_live", False))
+    cred_sig = (
+        u["ctrader_client_id"].strip(),
+        u["ctrader_client_secret"].strip(),
+        u["ctrader_access_token"].strip(),
+        is_live,
+    )
+
+    old_ex = executors.get(raw_acc_key)
+    if old_ex and getattr(old_ex, "_cred_sig", None) != cred_sig:
+        old_ex.disconnect()
+        executors.pop(raw_acc_key, None)
+        guards.pop(raw_acc_key, None)
+
+    if raw_acc_key in executors:
+        return raw_acc_key
+
+    ex = CTraderOpenAPIExecutor(
+        client_id=cred_sig[0],
+        client_secret=cred_sig[1],
+        access_token=cred_sig[2],
+        account_id=int(raw_acc_key),
+        is_live=is_live,
+    )
+    val = ex.validate_credentials(timeout=15.0)
+    if not val.get("ok"):
+        ex.disconnect()
+        if val.get("wipe_token") and cloud.client:
+            cloud.client.table("afis_users").update(
+                {"ctrader_access_token": ""}
+            ).eq("username", uname).execute()
+        logging.warning(
+            "Preflight rejected [%s] stage=%s reason=%s wipe_token=%s",
+            uname,
+            val.get("stage"),
+            val.get("error"),
+            val.get("wipe_token"),
+        )
+        return None
+
+    resolved_key = str(val.get("resolved_ctid") or raw_acc_key)
+    if val.get("id_note") == "broker_login_given":
+        logging.info(
+            "Demo ID for [%s] was broker login %s -> mapped to ctidTraderAccountId %s",
+            uname,
+            raw_acc_key,
+            resolved_key,
+        )
+        if cloud.client:
+            cloud.client.table("afis_users").update(
+                {"ctrader_account_id": resolved_key}
+            ).eq("username", uname).execute()
+
+    if not ex.start():
+        ex.disconnect()
+        logging.warning(
+            "Bootstrap failed after auth [%s] ctid=%s reason=%s",
+            uname,
+            resolved_key,
+            ex.last_error or "bootstrap_timeout",
+        )
+        return None
+
+    ex._cred_sig = cred_sig
+    executors[resolved_key] = ex
+    guards[resolved_key] = AFISSafetyGuard(
+        risk_per_trade_pct=float(user_cfg["risk_per_trade_pct"])
+    )
+    logging.info("Connected ctid=%s [%s] (%s)", resolved_key, uname, val.get("id_note"))
+    return resolved_key
+
 def run_ctrader_cloud_loop():
     logging.info("Starting AFIS v1.0 cTrader & Telegram Worker...")
     cloud = AFISCloudSync()
@@ -215,13 +305,7 @@ def run_ctrader_cloud_loop():
     while True:
         try:
             now = datetime.now(timezone.utc)
-            if (
-                (now.weekday() == 4 and now.hour >= 21)
-                or now.weekday() == 5
-                or (now.weekday() == 6 and now.hour < 21)
-            ):
-                time.sleep(300)
-                continue
+            weekend = _is_market_weekend(now)
 
             if not cloud.is_connected():
                 cloud = AFISCloudSync()
@@ -237,50 +321,15 @@ def run_ctrader_cloud_loop():
                 chat_id = str(
                     u.get("telegram_chat_id") or (admin_chat if is_own else "")
                 ).strip()
-                acc_key = str(u["ctrader_account_id"])
                 is_live = bool(u.get("ctrader_is_live", False))
-                cred_sig = (
-                    u["ctrader_client_id"],
-                    u["ctrader_client_secret"],
-                    u["ctrader_access_token"],
-                    is_live,
+
+                acc_key = _connect_and_verify_user(
+                    cloud, u, user_cfg, executors, guards
                 )
+                if not acc_key:
+                    continue
 
-                old_ex = executors.get(acc_key)
-                if old_ex and getattr(old_ex, "_cred_sig", None) != cred_sig:
-                    old_ex.disconnect()
-                    executors.pop(acc_key, None)
-
-                if acc_key not in executors:
-                    ex = CTraderOpenAPIExecutor(
-                        client_id=cred_sig[0],
-                        client_secret=cred_sig[1],
-                        access_token=cred_sig[2],
-                        account_id=int(acc_key),
-                        is_live=is_live,
-                    )
-                    if ex.start():
-                        ex._cred_sig = cred_sig
-                        executors[acc_key] = ex
-                        guards[acc_key] = AFISSafetyGuard(
-                            risk_per_trade_pct=float(
-                                user_cfg["risk_per_trade_pct"]
-                            )
-                        )
-                        logging.info(f"Connected {acc_key} [{uname}]")
-                    else:
-                        err = ex._auth_stage_error or ex.last_error or "invalid"
-                        ex.disconnect()
-                        if cloud.client:
-                            cloud.client.table("afis_users").update(
-                                {"ctrader_access_token": ""}
-                            ).eq("username", uname).execute()
-                        logging.warning(
-                            f"Rejected bad keys {acc_key} [{uname}]: {err}"
-                        )
-                        continue
-
-                if not user_cfg.get("bot_running", True):
+                if weekend or not user_cfg.get("bot_running", True):
                     continue
 
                 ex = executors[acc_key]
@@ -385,6 +434,10 @@ def run_ctrader_cloud_loop():
                 if latest_prices and ex.open_positions:
                     ex.trail_breakeven_positions(latest_prices)
 
+            if weekend:
+                time.sleep(300)
+                continue
+
             scan_public_market_signals(cloud, ai_shadow, telegram_sent_cache)
             sync_closed_ctrader_trades(cloud, all_open_tickets, merged_pnl_map)
             time.sleep(60)
@@ -392,5 +445,7 @@ def run_ctrader_cloud_loop():
             logging.error(f"Worker cycle error: {loop_err}")
             time.sleep(15)
 
+
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
+
