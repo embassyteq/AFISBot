@@ -210,7 +210,7 @@ class CTraderOpenAPIExecutor:
             else:
                 reactor.callFromThread(self._bind_and_start_client)
 
-        for _ in range(50):
+        for _ in range(90):
             if (
                 self.account_authed
                 and self.authenticated
@@ -221,6 +221,7 @@ class CTraderOpenAPIExecutor:
             if self._auth_stage_error or self.last_error:
                 return False
             time.sleep(0.5)
+        self.last_error = "Symbol sync timeout (45s)"
         return False
 
     def ensure_connected(self) -> bool:
