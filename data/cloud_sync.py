@@ -10,17 +10,31 @@ except ImportError:
 
 class AFISCloudSync:
     def __init__(self, url: Optional[str] = None, key: Optional[str] = None):
-        self.url = url or os.getenv("SUPABASE_URL", "")
-        self.key = key or os.getenv("SUPABASE_KEY", "")
+        self.url = (url or os.getenv("SUPABASE_URL", "")).strip()
+        self.key = (
+            key
+            or os.getenv("SUPABASE_KEY", "")
+            or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+        ).strip()
         self.client: Optional[Client] = None
         self.last_error: str = ""
+        self._init_client()
+
+    def _init_client(self) -> None:
         if create_client and self.url and self.key:
             try:
                 self.client = create_client(self.url, self.key)
+                self.last_error = ""
             except Exception as e:
                 self.last_error = str(e)
+        elif not create_client:
+            self.last_error = "supabase package not installed"
+        else:
+            self.last_error = "SUPABASE_URL or SUPABASE_KEY missing"
 
     def is_connected(self) -> bool:
+        if self.client is None:
+            self._init_client()
         return self.client is not None and self.last_error == ""
 
     def get_control_state(self) -> dict:
@@ -29,6 +43,7 @@ class AFISCloudSync:
             return default
         try:
             res = self.client.table("afis_control").select("*").eq("id", 1).execute()
+            self.last_error = ""
             if res.data and len(res.data) > 0:
                 return next(iter(res.data), default)
             return default
@@ -43,6 +58,7 @@ class AFISCloudSync:
             self.client.table("afis_control").upsert(
                 {"id": 1, "bot_running": bot_running, "risk_per_trade_pct": risk_pct}
             ).execute()
+            self.last_error = ""
         except Exception as e:
             self.last_error = str(e)
 
@@ -59,6 +75,7 @@ class AFISCloudSync:
             return default
         try:
             res = self.client.table("afis_users").select("*").eq("username", username).execute()
+            self.last_error = ""
             rec = next(iter(res.data or []), {})
             if not rec:
                 return default
@@ -90,6 +107,7 @@ class AFISCloudSync:
                     **settings,
                 }
                 self.client.table("afis_users").upsert(payload).execute()
+            self.last_error = ""
         except Exception as e:
             self.last_error = str(e)
 
@@ -98,6 +116,7 @@ class AFISCloudSync:
             return
         try:
             self.client.table("afis_trades").insert(trade_dict).execute()
+            self.last_error = ""
         except Exception as e:
             self.last_error = str(e)
 
@@ -109,7 +128,9 @@ class AFISCloudSync:
             if username:
                 query = query.eq("username", username)
             res = query.order("id", desc=True).limit(limit).execute()
+            self.last_error = ""
             return pd.DataFrame(res.data) if res.data else pd.DataFrame()
         except Exception as e:
             self.last_error = str(e)
             return pd.DataFrame()
+
