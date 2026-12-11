@@ -80,6 +80,16 @@ async def dashboard_page(
     )
     trades = df.to_dict(orient="records") if not df.empty else []
 
+    raw_scan = profile.get("ctrader_last_scan")
+    last_scan_local = format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
+    raw_status = str(profile.get("ctrader_status") or "").upper()
+    if profile.get("ctrader_account_id") and not profile.get("ctrader_access_token"):
+        raw_status = "REJECTED"
+    elif not profile.get("ctrader_account_id"):
+        raw_status = "UNCONFIGURED"
+    elif raw_status not in ("CONNECTED", "REJECTED"):
+        raw_status = "PENDING"
+
     ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
     ctx.update(
         {
@@ -95,6 +105,10 @@ async def dashboard_page(
             "flash_ok": ok,
             "flash_warn": warn,
             "scan_data": scan_data,
+            "ctrader_status": raw_status,
+            "ctrader_status_msg": profile.get("ctrader_status_msg") or "",
+            "ctrader_equity": float(profile.get("ctrader_equity") or 0.0),
+            "ctrader_last_scan": last_scan_local,
         }
     )
     return templates.TemplateResponse("dashboard.html", ctx)
@@ -206,6 +220,8 @@ async def save_broker(
             "ctrader_access_token": tok,
             "ctrader_account_id": acc_clean,
             "ctrader_is_live": is_live,
+            "ctrader_status": "PENDING",
+            "ctrader_status_msg": "Verifying credentials with cTrader...",
         },
         is_owner=bool(user.get("is_owner", False)),
     )
