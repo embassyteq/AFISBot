@@ -34,6 +34,53 @@ def _admin_redirect(section: str = "", ok: str = "", warn: str = "", err: str = 
     anchor = f"#sec-{section}" if section else ""
     return RedirectResponse(url=f"/admin{qs}{anchor}", status_code=303)
 
+def _build_cluster_stats(users_all: list[dict]) -> dict:
+    now_utc = datetime.now(timezone.utc)
+    cutoff = (now_utc - timedelta(seconds=60)).isoformat()
+    shards = []
+    if cloud.client:
+        try:
+            w_rows = (
+                cloud.client.table("afis_workers")
+                .select("worker_id, last_seen, active_accounts")
+                .gte("last_seen", cutoff)
+                .order("worker_id")
+                .execute()
+                .data
+                or []
+            )
+            for idx, r in enumerate(w_rows, start=1):
+                ls_raw = str(r.get("last_seen") or "")
+                age_s = 0
+                if ls_raw:
+                    dt = datetime.fromisoformat(ls_raw.replace("Z", "+00:00"))
+                    age_s = max(0, int((now_utc - dt).total_seconds()))
+                shards.append({
+                    "index": idx,
+                    "worker_id": str(r.get("worker_id") or "worker"),
+                    "accounts": int(r.get("active_accounts") or 0),
+                    "age_s": age_s,
+                })
+        except Exception:
+            pass
+
+    connected_users = [
+        u for u in users_all
+        if str(u.get("ctrader_status") or "").upper() == "CONNECTED"
+    ]
+    total_equity = sum(float(u.get("ctrader_equity") or 0.0) for u in connected_users)
+    demo_count = sum(1 for u in connected_users if not bool(u.get("ctrader_is_live", False)))
+    live_count = sum(1 for u in connected_users if bool(u.get("ctrader_is_live", False)))
+
+    return {
+        "shard_count": len(shards),
+        "shards": shards,
+        "connected_count": len(connected_users),
+        "live_count": live_count,
+        "demo_count": demo_count,
+        "total_equity": round(total_equity, 2),
+    }
+
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_page(
     request: Request,
@@ -48,13 +95,21 @@ async def admin_page(
     if not user:
         return RedirectResponse(url="/", status_code=303)
     pending = cloud.client.table("afis_payments").select("*").eq("status", "PENDING").execute().data or []
-    users_all = cloud.client.table("afis_users").select("username, email, is_owner, license_active, expires_at").execute().data or []
+    users_all = (
+        cloud.client.table("afis_users")
+        .select("username, email, is_owner, license_active, expires_at, ctrader_status, ctrader_equity, ctrader_is_live")
+        .execute()
+        .data
+        or []
+    )
     users = [u for u in users_all if not u.get("is_owner")]
+    cluster = _build_cluster_stats(users_all)
     ctx = get_base_context(request, "AFISBot Admin", "AFISBot Admin", user)
     ctx.update({
         "license_status": "Unlimited [Lifetime]",
         "pending": pending,
         "users": users,
+        "cluster": cluster,
         "flash_section": section,
         "flash_ok": ok,
         "flash_warn": warn,
