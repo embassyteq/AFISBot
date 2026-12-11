@@ -1,531 +1,886 @@
-import os
-import sys
-import time
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+import re
+import socket
+import ssl
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Dict, List, Optional
+
 import pandas as pd
-import yfinance as yf
+from ctrader_open_api import Client, EndPoints, Protobuf, TcpProtocol
+from ctrader_open_api.messages.OpenApiCommonMessages_pb2 import *
+from ctrader_open_api.messages.OpenApiMessages_pb2 import *
+from ctrader_open_api.messages.OpenApiModelMessages_pb2 import *
+from twisted.internet import reactor
 
-from ctrader_open_api.messages.OpenApiModelMessages_pb2 import (
-    ProtoOATrendbarPeriod,
-)
-from core.alms_engine import evaluate_alms_setup
-from ai.setup_classifier import AFISShadowClassifier
-from risk.safety_guard import AFISSafetyGuard
-from execution.ctrader_executor import CTraderOpenAPIExecutor
-from data.cloud_sync import AFISCloudSync
-from utils.telegram_alert import send_telegram_signal
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    stream=sys.stdout,
-    force=True,
+from execution.preflight_check import (
+    PreflightResult,
+    classify_auth_error,
+    classify_demo_id,
 )
 
-def _is_market_weekend(now_utc: datetime) -> bool:
-    return (
-        (now_utc.weekday() == 4 and now_utc.hour >= 21)
-        or now_utc.weekday() == 5
-        or (now_utc.weekday() == 6 and now_utc.hour < 21)
-    )
+TcpProtocol.MAX_LENGTH = 10 * 1024 * 1024
 
-def _update_broker_telemetry(
-    cloud: AFISCloudSync, username: str, fields: dict
-) -> None:
-    if not cloud.client:
-        return
-    try:
-        cloud.client.table("afis_users").update(fields).eq(
-            "username", username
-        ).execute()
-    except Exception as e:
-        logging.warning(f"Telemetry update warning [{username}]: {e}")
+@dataclass
+class SymbolSpec:
+    symbol_id: int
+    broker_name: str
+    digits: int
+    pip_position: int
+    lot_size: int
+    min_volume: int
+    step_volume: int
+    max_volume: int
+    base_asset_id: int
+    quote_asset_id: int
+    trading_mode: int
 
-def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
-    accounts = []
-    now_utc = datetime.now(timezone.utc)
-    if not cloud.client:
-        return accounts
-    res = (
-        cloud.client.table("afis_users")
-        .select("*")
-        .execute()
-    )
-    for row in res.data or []:
-        is_own = bool(row.get("is_owner", False))
-        if not is_own:
-            if not row.get("license_active", False):
-                continue
-            if row.get("expires_at"):
-                exp = datetime.fromisoformat(
-                    row["expires_at"].replace("Z", "+00:00")
-                )
-                if exp <= now_utc:
-                    continue
-        if (
-            row.get("ctrader_client_id")
-            and row.get("ctrader_client_secret")
-            and row.get("ctrader_access_token")
-            and str(row.get("ctrader_account_id", "")).strip().isdigit()
-        ):
-            accounts.append(row)
-    return accounts
+class CTraderOpenAPIExecutor:
+    ALIASES = {
+        "GBPUSD": ("GBPUSD",),
+        "XAUUSD": ("XAUUSD", "GOLD", "XAUUSDX"),
+    }
+    EXPECTED_PAIR = {
+        "GBPUSD": ("GBP", "USD"),
+        "XAUUSD": ("XAU", "USD"),
+    }
 
-def load_licensed_telegram_recipients(cloud: AFISCloudSync) -> list[dict]:
-    recipients = []
-    now_utc = datetime.now(timezone.utc)
-    admin_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    admin_added = False
-
-    if cloud.client:
-        res = (
-            cloud.client.table("afis_users")
-            .select(
-                "username, is_owner, license_active, expires_at, "
-                "telegram_chat_id"
-            )
-            .execute()
-        )
-        for row in res.data or []:
-            uname = row.get("username", "")
-            is_own = bool(row.get("is_owner", False))
-            if not is_own:
-                if not row.get("license_active", False):
-                    continue
-                if row.get("expires_at"):
-                    exp = datetime.fromisoformat(
-                        row["expires_at"].replace("Z", "+00:00")
-                    )
-                    if exp <= now_utc:
-                        continue
-
-            user_cfg = cloud.get_user_settings(uname)
-            if not user_cfg.get("bot_running", True):
-                continue
-
-            cid = str(
-                row.get("telegram_chat_id") or (admin_chat if is_own else "")
-            ).strip()
-            if cid:
-                recipients.append(
-                    {
-                        "username": uname,
-                        "chat_id": cid,
-                        "min_rr": float(user_cfg.get("min_rr", 2.0) or 2.0),
-                    }
-                )
-                if cid == admin_chat:
-                    admin_added = True
-
-    if admin_chat and not admin_added:
-        recipients.append(
-            {"username": "admin", "chat_id": admin_chat, "min_rr": 2.0}
-        )
-    return recipients
-
-def scan_public_market_signals(
-    cloud: AFISCloudSync,
-    ai_shadow: AFISShadowClassifier,
-    sent_cache: dict,
-) -> None:
-    recipients = load_licensed_telegram_recipients(cloud)
-    if not recipients:
-        return
-
-    pairs = {"GBPUSD": "GBPUSD=X", "XAUUSD": "GC=F"}
-    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
-    ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
-    cols = ["open", "high", "low", "close"]
-    now_ts = time.time()
-
-    for sym, ticker in pairs.items():
-        try:
-            raw_m5 = yf.download(
-                ticker, period="10d", interval="5m",
-                auto_adjust=True, progress=False,
-            )
-            raw_1h = yf.download(
-                ticker, period="60d", interval="1h",
-                auto_adjust=True, progress=False,
-            )
-            if raw_m5 is None or raw_m5.empty or raw_1h is None or raw_1h.empty:
-                continue
-            if isinstance(raw_m5.columns, pd.MultiIndex):
-                raw_m5.columns = raw_m5.columns.get_level_values(0)
-            if isinstance(raw_1h.columns, pd.MultiIndex):
-                raw_1h.columns = raw_1h.columns.get_level_values(0)
-
-            m5 = raw_m5.rename(columns=ren)[cols].dropna()
-            h1 = raw_1h.rename(columns=ren)[cols].dropna()
-            m15 = m5.resample("15min").agg(agg).dropna()
-            h4 = h1.resample("4h").agg(agg).dropna()
-            if any(len(df) < 50 for df in (m5, m15, h1, h4)):
-                continue
-
-            sig = evaluate_alms_setup(m5, m15, h1, h4, min_rr=2.0).get("signal")
-            if not sig:
-                continue
-            ai_prob = float(
-                ai_shadow.score_setup(m15, h1, h4, sig["rr"]).get(
-                    "ai_win_prob", 0.0
-                )
-            )
-            for rec in recipients:
-                if sig["rr"] < rec["min_rr"]:
-                    continue
-                key = (
-                    f"{rec['chat_id']}_{sym}_{sig['direction']}_"
-                    f"{round(sig['entry'], 4)}"
-                )
-                if now_ts - sent_cache.get(key, 0) < 900:
-                    continue
-                if send_telegram_signal(
-                    symbol=sym,
-                    direction=sig["direction"],
-                    entry=sig["entry"],
-                    sl=sig["sl"],
-                    tp=sig["tp"],
-                    rr=sig["rr"],
-                    lots=0.0,
-                    ai_prob=ai_prob,
-                    username=rec["username"],
-                    is_live=False,
-                    chat_id=rec["chat_id"],
-                ):
-                    sent_cache[key] = now_ts
-        except Exception as e:
-            logging.warning(f"Public scanner warning ({sym}): {e}")
-
-def sync_closed_ctrader_trades(
-    cloud: AFISCloudSync, active_tickets: set, pnl_map: dict
-) -> None:
-    if not cloud.client:
-        return
-    try:
-        res = (
-            cloud.client.table("afis_trades")
-            .select("id,ticket")
-            .eq("status", "OPEN")
-            .execute()
-        )
-        for row in res.data or []:
-            ticket = row.get("ticket")
-            if ticket and int(ticket) not in active_tickets:
-                t_int = int(ticket)
-                if t_int in pnl_map:
-                    net_pnl = pnl_map.pop(t_int)
-                    status = "WIN" if net_pnl > 0 else "LOSS"
-                    upd = {"status": status, "pnl": round(net_pnl, 2)}
-                else:
-                    upd = {"status": "CLOSED"}
-                cloud.client.table("afis_trades").update(upd).eq(
-                    "id", row["id"]
-                ).execute()
-    except Exception as e:
-        logging.warning(f"Closed trade sync warning: {e}")
-
-def _connect_and_verify_user(
-    cloud: AFISCloudSync,
-    u: dict,
-    user_cfg: dict,
-    executors: dict,
-    guards: dict,
-) -> Optional[str]:
-    uname = u["username"]
-    raw_acc_key = str(u["ctrader_account_id"]).strip()
-    is_live = bool(u.get("ctrader_is_live", False))
-    cred_sig = (
-        u["ctrader_client_id"].strip(),
-        u["ctrader_client_secret"].strip(),
-        u["ctrader_access_token"].strip(),
-        is_live,
-    )
-
-    old_ex = executors.get(raw_acc_key)
-    if old_ex and getattr(old_ex, "_cred_sig", None) != cred_sig:
-        old_ex.disconnect()
-        executors.pop(raw_acc_key, None)
-        guards.pop(raw_acc_key, None)
-
-    if raw_acc_key in executors:
-        ex = executors[raw_acc_key]
-        if not ex.authenticated:
-            if not ex.start():
-                _update_broker_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "REJECTED",
-                        "ctrader_status_msg": f"Symbol sync failed ({ex.last_error or 'timeout'})",
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-                return None
-        return raw_acc_key
-
-    ex = CTraderOpenAPIExecutor(
-        client_id=cred_sig[0],
-        client_secret=cred_sig[1],
-        access_token=cred_sig[2],
-        account_id=int(raw_acc_key),
-        is_live=is_live,
-    )
-    val = ex.validate_credentials(timeout=25.0)
-    if not val.get("ok"):
-        ex.disconnect()
-        upd = {
-            "ctrader_status": "REJECTED",
-            "ctrader_status_msg": f"Rejected ({val.get('error')})",
-            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+    def __init__(
+        self,
+        client_id: str,
+        client_secret: str,
+        access_token: str,
+        account_id: int,
+        is_live: bool = False,
+        symbol_overrides: Optional[Dict[str, str]] = None,
+        max_spread_to_stop: float = 0.15,
+    ):
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.access_token = access_token
+        self.account_id = int(account_id)
+        self.is_live = is_live
+        self.symbol_overrides = {
+            k.upper(): v for k, v in (symbol_overrides or {}).items()
         }
-        if val.get("wipe_token"):
-            upd["ctrader_access_token"] = ""
-        _update_broker_telemetry(cloud, uname, upd)
-        logging.warning(
-            "Preflight rejected [%s] stage=%s reason=%s wipe_token=%s",
-            uname,
-            val.get("stage"),
-            val.get("error"),
-            val.get("wipe_token"),
-        )
-        return None
+        self.max_spread_to_stop = max_spread_to_stop
 
-    resolved_key = str(val.get("resolved_ctid") or raw_acc_key)
-    if val.get("id_note") == "broker_login_given":
-        logging.info(
-            "Demo ID for [%s] was broker login %s -> mapped to ctidTraderAccountId %s",
-            uname,
-            raw_acc_key,
-            resolved_key,
-        )
-        _update_broker_telemetry(
-            cloud, uname, {"ctrader_account_id": resolved_key}
-        )
+        self.client: Optional[Client] = None
 
-    ex._cred_sig = cred_sig
-    executors[resolved_key] = ex
-    guards[resolved_key] = AFISSafetyGuard(
-        risk_per_trade_pct=float(user_cfg["risk_per_trade_pct"])
-    )
+        self._lock = threading.RLock()
+        self.tcp_connected = False
+        self.app_authed = False
+        self.token_authed = False
+        self.account_authed = False
+        self.authenticated = False
+        self._bootstrap_requested = False
+        self._specs_requested = False
+        self._allowed_accounts: Dict[int, bool] = {}
+        self._auth_stage_error: Optional[str] = None
+        self.last_error: Optional[str] = None
+        self.last_preflight: Optional[PreflightResult] = None
 
-    if not ex.start():
-        _update_broker_telemetry(
-            cloud,
-            uname,
-            {
-                "ctrader_status": "REJECTED",
-                "ctrader_status_msg": f"Symbol sync failed ({ex.last_error or 'timeout'})",
-                "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-            },
-        )
-        logging.warning(
-            "Bootstrap pending [%s] ctid=%s reason=%s",
-            uname,
-            resolved_key,
-            ex.last_error or "bootstrap_timeout",
-        )
-        return None
+        self.equity = 0.0
+        self.money_digits = 2
+        self.deposit_asset_id: Optional[int] = None
+        self.current_spread_points: Dict[str, int] = {
+            "GBPUSD": 15,
+            "XAUUSD": 25,
+        }
 
-    _update_broker_telemetry(
-        cloud,
-        uname,
-        {
-            "ctrader_status": "CONNECTED",
-            "ctrader_status_msg": f"Connected • cTID {resolved_key}",
-            "ctrader_equity": round(float(ex.equity), 2),
-            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-        },
-    )
-    logging.info("Connected ctid=%s [%s] (%s)", resolved_key, uname, val.get("id_note"))
-    return resolved_key
+        self._assets_by_id: Dict[int, str] = {}
+        self._light_symbols: List[object] = []
+        self.specs: Dict[str, SymbolSpec] = {}
+        self._id_to_canonical: Dict[int, str] = {}
+        self._fx_conv_id: Optional[int] = None
+        self._fx_conv_inverted = False
 
-def run_ctrader_cloud_loop():
-    logging.info("Starting AFIS v1.0 cTrader & Telegram Worker...")
-    cloud = AFISCloudSync()
-    ai_shadow = AFISShadowClassifier()
-    executors = {}
-    guards = {}
-    telegram_sent_cache = {}
-    admin_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        self._latest_bid: Dict[str, float] = {}
+        self._latest_ask: Dict[str, float] = {}
+        self._conv_bid: Optional[float] = None
+        self._conv_ask: Optional[float] = None
 
-    while True:
+        self.open_positions: List[dict] = []
+        self.closed_pnl_by_position: Dict[int, float] = {}
+        self._bar_events: Dict[str, threading.Event] = {}
+        self._bar_results: Dict[str, pd.DataFrame] = {}
+        self._pending_orders: Dict[str, threading.Event] = {}
+        self._order_results: Dict[str, dict] = {}
+
+    def _send_now(self, req, client_msg_id: Optional[str] = None) -> None:
+        if not self.client:
+            return
+        if not client_msg_id:
+            self.client.send(req)
+            return
         try:
-            now = datetime.now(timezone.utc)
-            weekend = _is_market_weekend(now)
+            self.client.send(req, clientMsgId=client_msg_id)
+        except TypeError:
+            self.client.send(req)
 
-            if not cloud.is_connected():
-                cloud = AFISCloudSync()
+    def _safe_send(self, req, client_msg_id: Optional[str] = None) -> None:
+        if reactor.running:
+            reactor.callFromThread(self._send_now, req, client_msg_id)
+        else:
+            self._send_now(req, client_msg_id)
 
-            active_users = load_active_ctrader_accounts(cloud)
-            all_open_tickets = set()
-            merged_pnl_map = {}
+    def _probe_tls_endpoint(self) -> Optional[str]:
+        host = (
+            EndPoints.PROTOBUF_LIVE_HOST
+            if self.is_live
+            else EndPoints.PROTOBUF_DEMO_HOST
+        )
+        port = int(EndPoints.PROTOBUF_PORT)
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host):
+                    pass
+            return None
+        except Exception as e:
+            return f"TLS probe failed ({host}:{port} -> {type(e).__name__}: {e})"
 
-            for u in active_users:
-                uname = u["username"]
-                is_own = bool(u.get("is_owner", False))
-                user_cfg = cloud.get_user_settings(uname)
-                chat_id = str(
-                    u.get("telegram_chat_id") or (admin_chat if is_own else "")
-                ).strip()
-                is_live = bool(u.get("ctrader_is_live", False))
+    def _stop_old_client_now(self) -> None:
+        old = self.client
+        self.client = None
+        if old is not None:
+            try:
+                old.stopService()
+            except Exception:
+                pass
 
-                acc_key = _connect_and_verify_user(
-                    cloud, u, user_cfg, executors, guards
+    def _bind_and_start_client(self) -> None:
+        self._stop_old_client_now()
+        host = (
+            EndPoints.PROTOBUF_LIVE_HOST
+            if self.is_live
+            else EndPoints.PROTOBUF_DEMO_HOST
+        )
+        c = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
+        c.setConnectedCallback(self._on_connected)
+        c.setDisconnectedCallback(self._on_disconnected)
+        c.setMessageReceivedCallback(self._on_message)
+        self.client = c
+        c.startService()
+
+    def disconnect(self) -> None:
+        self._reset_auth_state(clear_specs=False)
+        if reactor.running:
+            reactor.callFromThread(self._stop_old_client_now)
+        else:
+            self._stop_old_client_now()
+
+    def _reset_auth_state(self, clear_specs: bool = False) -> None:
+        with self._lock:
+            self.tcp_connected = False
+            self.app_authed = False
+            self.token_authed = False
+            self.account_authed = False
+            self.authenticated = False
+            self._bootstrap_requested = False
+            self._specs_requested = False
+            self._allowed_accounts.clear()
+            self._auth_stage_error = None
+            self.last_error = None
+            self.last_preflight = None
+            if clear_specs:
+                self.specs.clear()
+
+    def _current_auth_stage(self) -> str:
+        if not self.tcp_connected:
+            return "tls_connect"
+        if not self.app_authed:
+            return "app_auth"
+        if not self.token_authed:
+            return "account_list"
+        return "account_id"
+
+    def _bootstrap_diag(self) -> str:
+        missing = []
+        if self.deposit_asset_id is None:
+            missing.append("trader")
+        if not self._assets_by_id:
+            missing.append("assets")
+        if not self._light_symbols:
+            missing.append("symbols_list")
+        if not self.specs:
+            missing.append("symbol_specs")
+        return ",".join(missing) or "ready"
+
+    def start(self) -> bool:
+        with self._lock:
+            already_authed = (
+                self.tcp_connected
+                and self.account_authed
+                and self.client is not None
+            )
+            need_bootstrap = not self._bootstrap_requested
+
+        if already_authed:
+            if need_bootstrap:
+                self._safe_send_bootstrap()
+        else:
+            self._reset_auth_state(clear_specs=True)
+            if not reactor.running:
+                threading.Thread(
+                    target=self._run_reactor, daemon=True
+                ).start()
+            else:
+                reactor.callFromThread(self._bind_and_start_client)
+
+        for _ in range(90):
+            with self._lock:
+                done = (
+                    self.account_authed
+                    and self.authenticated
+                    and bool(self.specs)
+                    and self.deposit_asset_id is not None
                 )
-                if not acc_key:
-                    continue
+                err = self._auth_stage_error or self.last_error
+            if done:
+                return True
+            if err:
+                return False
+            time.sleep(0.5)
 
-                ex = executors[acc_key]
-                if weekend:
-                    _update_broker_telemetry(
-                        cloud,
-                        uname,
-                        {
-                            "ctrader_status": "CONNECTED",
-                            "ctrader_status_msg": "Connected • Market Closed (Weekend)",
-                            "ctrader_equity": round(float(ex.equity), 2),
-                            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                        },
-                    )
-                    continue
+        self.last_error = f"missing:{self._bootstrap_diag()}"
+        return False
 
-                if not user_cfg.get("bot_running", True):
-                    _update_broker_telemetry(
-                        cloud,
-                        uname,
-                        {
-                            "ctrader_status": "CONNECTED",
-                            "ctrader_status_msg": "Connected • Engine Paused",
-                            "ctrader_equity": round(float(ex.equity), 2),
-                            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                        },
-                    )
-                    continue
+    def ensure_connected(self) -> bool:
+        if self.account_authed and self.authenticated:
+            return True
+        return self.start()
 
-                if not ex.ensure_connected():
-                    continue
+    def validate_credentials(self, timeout: float = 25.0) -> dict:
+        if not self.client_id.strip() or not self.client_secret.strip():
+            pf = classify_auth_error("app_auth", "MISSING_APP_KEYS")
+            self.last_preflight = pf
+            return {
+                "ok": False,
+                "stage": pf.stage,
+                "error": pf.reason,
+                "wipe_token": pf.wipe_token,
+                "resolved_ctid": None,
+            }
+        if not self.access_token.strip() or self.account_id <= 0:
+            pf = classify_auth_error("account_list", "MISSING_TOKEN_OR_ID")
+            self.last_preflight = pf
+            return {
+                "ok": False,
+                "stage": pf.stage,
+                "error": pf.reason,
+                "wipe_token": pf.wipe_token,
+                "resolved_ctid": None,
+            }
 
-                guard = guards[acc_key]
-                guard.risk_per_trade_pct = float(user_cfg["risk_per_trade_pct"])
-                guard.max_daily_trades = int(user_cfg["max_daily_trades"])
-                guard.max_open_trades = int(user_cfg["max_open_trades"])
-                guard.daily_loss_limit_pct = float(
-                    user_cfg["daily_loss_limit_pct"]
+        probe_err = self._probe_tls_endpoint()
+        if probe_err:
+            return {
+                "ok": False,
+                "stage": "tls_connect",
+                "error": probe_err,
+                "wipe_token": False,
+                "resolved_ctid": None,
+            }
+
+        self._reset_auth_state(clear_specs=False)
+        if not reactor.running:
+            threading.Thread(
+                target=self._run_reactor, daemon=True
+            ).start()
+        else:
+            reactor.callFromThread(self._bind_and_start_client)
+
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self._lock:
+                if self.account_authed:
+                    pf = self.last_preflight
+                    return {
+                        "ok": True,
+                        "stage": "account_id",
+                        "error": None,
+                        "wipe_token": False,
+                        "resolved_ctid": self.account_id,
+                        "id_note": pf.reason if pf else "matched_ctid",
+                    }
+                err = self._auth_stage_error or self.last_error
+                pf = self.last_preflight
+            if err:
+                stage = pf.stage if pf else self._current_auth_stage()
+                return {
+                    "ok": False,
+                    "stage": stage,
+                    "error": pf.reason if pf else err,
+                    "wipe_token": pf.wipe_token if pf else (stage != "account_id"),
+                    "resolved_ctid": pf.resolved_ctid if pf else None,
+                }
+            time.sleep(0.25)
+
+        stage = self._current_auth_stage()
+        return {
+            "ok": False,
+            "stage": stage,
+            "error": f"Validation timeout at {stage}",
+            "wipe_token": False,
+            "resolved_ctid": None,
+        }
+
+    def _run_reactor(self):
+        reactor.callWhenRunning(self._bind_and_start_client)
+        if not reactor.running:
+            reactor.run(installSignalHandlers=False)
+
+    def _on_connected(self, client):
+        with self._lock:
+            self.tcp_connected = True
+            self.last_error = None
+        req = ProtoOAApplicationAuthReq()
+        req.clientId = self.client_id
+        req.clientSecret = self.client_secret
+        self._send_now(req)
+
+    def _on_disconnected(self, client, reason):
+        with self._lock:
+            self.tcp_connected = False
+            self.app_authed = False
+            self.token_authed = False
+            self.account_authed = False
+            self.authenticated = False
+            self._bootstrap_requested = False
+            self._specs_requested = False
+        logging.warning("Disconnected from cTrader")
+
+    @staticmethod
+    def _norm(name: str) -> str:
+        return re.sub(r"[^A-Z0-9]", "", name.upper())
+
+    def _resolve_light_symbol(self, canonical: str):
+        override = self.symbol_overrides.get(canonical)
+        if override:
+            target = self._norm(override)
+            for s in self._light_symbols:
+                if self._norm(s.symbolName) == target:
+                    return s
+
+        aliases = [self._norm(a) for a in self.ALIASES[canonical]]
+        scored = []
+        for s in self._light_symbols:
+            n = self._norm(s.symbolName)
+            if n in aliases:
+                scored.append(((0, len(n)), s))
+            elif any(n.startswith(a) for a in aliases):
+                scored.append(((1, len(n)), s))
+
+        if scored:
+            scored.sort(key=lambda x: x[0])
+            return scored[0][1]
+
+        want = self.EXPECTED_PAIR[canonical]
+        for s in self._light_symbols:
+            pair = (
+                self._assets_by_id.get(getattr(s, "baseAssetId", -1), ""),
+                self._assets_by_id.get(getattr(s, "quoteAssetId", -1), ""),
+            )
+            if pair == want:
+                return s
+        return None
+
+    def _find_usd_conversion_symbol(self) -> None:
+        if self.deposit_asset_id is None:
+            return
+        dep = self._assets_by_id.get(self.deposit_asset_id, "")
+        if dep == "USD":
+            self._fx_conv_id = None
+            return
+
+        for s in self._light_symbols:
+            b = self._assets_by_id.get(getattr(s, "baseAssetId", -1), "")
+            q = self._assets_by_id.get(getattr(s, "quoteAssetId", -1), "")
+            if b == "USD" and q == dep:
+                self._fx_conv_id = s.symbolId
+                self._fx_conv_inverted = False
+                return
+            if b == dep and q == "USD":
+                self._fx_conv_id = s.symbolId
+                self._fx_conv_inverted = True
+                return
+
+    def _request_bootstrap_metadata(self):
+        with self._lock:
+            if self._bootstrap_requested:
+                return
+            self._bootstrap_requested = True
+
+        for req_cls in (
+            ProtoOATraderReq,
+            ProtoOAAssetListReq,
+            ProtoOASymbolsListReq,
+        ):
+            req = req_cls()
+            req.ctidTraderAccountId = self.account_id
+            self._send_now(req)
+
+    def _safe_send_bootstrap(self):
+        if reactor.running:
+            reactor.callFromThread(self._request_bootstrap_metadata)
+        else:
+            self._request_bootstrap_metadata()
+
+    def refresh_account_and_positions(self):
+        t_req = ProtoOATraderReq()
+        t_req.ctidTraderAccountId = self.account_id
+        self._safe_send(t_req)
+
+        r_req = ProtoOAReconcileReq()
+        r_req.ctidTraderAccountId = self.account_id
+        self._safe_send(r_req)
+
+    def _maybe_fetch_full_specs(self):
+        with self._lock:
+            if (
+                self._specs_requested
+                or not self._assets_by_id
+                or not self._light_symbols
+                or self.deposit_asset_id is None
+            ):
+                return
+
+            ids_to_fetch = []
+            pending_map: Dict[int, str] = {}
+            for canonical in ("GBPUSD", "XAUUSD"):
+                match = self._resolve_light_symbol(canonical)
+                if match:
+                    pending_map[match.symbolId] = canonical
+                    ids_to_fetch.append(match.symbolId)
+
+            self._find_usd_conversion_symbol()
+            if self._fx_conv_id and self._fx_conv_id not in ids_to_fetch:
+                ids_to_fetch.append(self._fx_conv_id)
+
+            if not ids_to_fetch:
+                self.last_error = "Neither GBPUSD nor XAUUSD matched on broker"
+                return
+
+            self._specs_requested = True
+            self._id_to_canonical = pending_map
+
+        sym_req = ProtoOASymbolByIdReq()
+        sym_req.ctidTraderAccountId = self.account_id
+        sym_req.symbolId.extend(ids_to_fetch)
+        self._send_now(sym_req)
+
+        spot_req = ProtoOASubscribeSpotsReq()
+        spot_req.ctidTraderAccountId = self.account_id
+        spot_req.symbolId.extend(ids_to_fetch)
+        self._send_now(spot_req)
+
+        rec_req = ProtoOAReconcileReq()
+        rec_req.ctidTraderAccountId = self.account_id
+        self._send_now(rec_req)
+
+    def _on_message(self, client, message):
+        payload = Protobuf.extract(message)
+        msg_id = getattr(message, "clientMsgId", "")
+
+        if isinstance(payload, (ProtoOAErrorRes, ProtoErrorRes)):
+            code = getattr(payload, "errorCode", "") or "UNKNOWN"
+            desc = getattr(payload, "description", "") or ""
+            stage = self._current_auth_stage()
+            pf = classify_auth_error(stage, code)
+            detail = f"{pf.reason} ({desc})" if desc else pf.reason
+            logging.error(
+                "cTrader error stage=%s reason=%s wipe_token=%s",
+                pf.stage,
+                detail,
+                pf.wipe_token,
+            )
+            with self._lock:
+                self.last_preflight = pf
+                self._auth_stage_error = detail
+                self.last_error = detail
+
+        elif isinstance(payload, ProtoOAApplicationAuthRes):
+            with self._lock:
+                self.app_authed = True
+            req = ProtoOAGetAccountListByAccessTokenReq()
+            req.accessToken = self.access_token
+            self._send_now(req)
+
+        elif isinstance(payload, ProtoOAGetAccountListByAccessTokenRes):
+            rows = [
+                {
+                    "ctidTraderAccountId": int(a.ctidTraderAccountId),
+                    "traderLogin": getattr(a, "traderLogin", None),
+                    "isLive": bool(getattr(a, "isLive", False)),
+                }
+                for a in payload.ctidTraderAccount
+            ]
+            allowed = {
+                r["ctidTraderAccountId"]: r["isLive"] for r in rows
+            }
+            pf = classify_demo_id(self.account_id, rows)
+            with self._lock:
+                self.token_authed = True
+                self._allowed_accounts = allowed
+                self.last_preflight = pf
+
+            if pf.resolved_ctid is None:
+                self._auth_stage_error = pf.reason
+                return
+
+            if pf.reason == "broker_login_given":
+                logging.info(
+                    "Resolved broker login to ctidTraderAccountId=%s",
+                    pf.resolved_ctid,
                 )
-                min_rr_val = float(user_cfg["min_rr"])
+                self.account_id = pf.resolved_ctid
 
-                ex.refresh_account_and_positions()
-                time.sleep(1.0)
-                merged_pnl_map.update(ex.closed_pnl_by_position)
-                for pos in ex.open_positions:
-                    if pos.get("ticket"):
-                        all_open_tickets.add(int(pos["ticket"]))
+            if allowed[self.account_id] != self.is_live:
+                self._auth_stage_error = "demo/live mode mismatch"
+                return
 
-                latest_prices = {}
-                for symbol in ("GBPUSD", "XAUUSD"):
-                    m5 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M5, 250)
-                    m15 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M15, 250)
-                    h1 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.H1, 250)
-                    h4 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.H4, 250)
-                    if m5 is not None and not m5.empty:
-                        latest_prices[symbol] = float(m5["close"].iloc[-1])
-                    if any(df is None or len(df) < 210 for df in (m5, m15, h1, h4)):
+            req = ProtoOAAccountAuthReq()
+            req.ctidTraderAccountId = self.account_id
+            req.accessToken = self.access_token
+            self._send_now(req)
+
+        elif isinstance(payload, ProtoOAAccountAuthRes):
+            with self._lock:
+                self.account_authed = True
+            self._request_bootstrap_metadata()
+
+        elif isinstance(payload, ProtoOATraderRes):
+            with self._lock:
+                self.money_digits = getattr(payload.trader, "moneyDigits", 2)
+                self.equity = payload.trader.balance / (
+                    10 ** self.money_digits
+                )
+                self.deposit_asset_id = int(payload.trader.depositAssetId)
+            self._maybe_fetch_full_specs()
+
+        elif isinstance(payload, ProtoOAAssetListRes):
+            with self._lock:
+                self._assets_by_id = {
+                    int(a.assetId): a.name.upper() for a in payload.asset
+                }
+            self._maybe_fetch_full_specs()
+
+        elif isinstance(payload, ProtoOASymbolsListRes):
+            with self._lock:
+                self._light_symbols = list(payload.symbol)
+            self._maybe_fetch_full_specs()
+
+        elif isinstance(payload, ProtoOASymbolByIdRes):
+            with self._lock:
+                for s in payload.symbol:
+                    canonical = self._id_to_canonical.get(int(s.symbolId))
+                    if not canonical:
                         continue
-
-                    sig = evaluate_alms_setup(
-                        m5, m15, h1, h4, min_rr=min_rr_val
-                    ).get("signal")
-                    if not sig:
-                        continue
-                    ai_prob = float(
-                        ai_shadow.score_setup(m15, h1, h4, sig["rr"]).get(
-                            "ai_win_prob", 0.0
-                        )
+                    self.specs[canonical] = SymbolSpec(
+                        symbol_id=int(s.symbolId),
+                        broker_name=getattr(s, "symbolName", canonical),
+                        digits=int(s.digits),
+                        pip_position=int(s.pipPosition),
+                        lot_size=int(s.lotSize),
+                        min_volume=int(s.minVolume),
+                        step_volume=max(1, int(s.stepVolume)),
+                        max_volume=int(getattr(s, "maxVolume", 10**12)),
+                        base_asset_id=int(s.baseAssetId),
+                        quote_asset_id=int(s.quoteAssetId),
+                        trading_mode=int(getattr(s, "tradingMode", 0)),
                     )
-                    spread_pips = ex.get_spread_pips(symbol)
-                    if spread_pips is None:
-                        continue
-                    max_pips = 3.5 if symbol == "GBPUSD" else 6.0
-                    approved, _ = guard.can_open_trade(
-                        symbol=symbol,
-                        current_equity=ex.equity,
-                        open_positions=ex.open_positions,
-                        spread_points=spread_pips,
-                        max_allowed_spread=max_pips,
-                    )
-                    if not approved:
-                        continue
+                if self.specs:
+                    self.authenticated = True
 
-                    order_res = ex.place_market_order(
-                        symbol=symbol,
-                        direction=sig["direction"],
-                        stop_loss=sig["sl"],
-                        take_profit=sig["tp"],
-                        risk_pct=guard.risk_per_trade_pct,
-                    )
-                    if not order_res["ok"]:
-                        continue
+        elif isinstance(payload, ProtoOASpotEvent):
+            self._handle_spot(payload)
+        else:
+            self._handle_trade_and_bars(payload, msg_id)
 
-                    guard.record_trade_opened(symbol)
-                    all_open_tickets.add(int(order_res["ticket"]))
-                    spec = ex.specs.get(symbol)
-                    d = spec.digits if spec else (5 if symbol == "GBPUSD" else 2)
-                    cloud.log_trade(
+    def _handle_spot(self, payload) -> None:
+        sid = int(payload.symbolId)
+        with self._lock:
+            if sid == self._fx_conv_id:
+                if payload.HasField("bid"):
+                    self._conv_bid = payload.bid / 100000.0
+                if payload.HasField("ask"):
+                    self._conv_ask = payload.ask / 100000.0
+                return
+            canonical = self._id_to_canonical.get(sid)
+            if not canonical:
+                return
+            if payload.HasField("bid"):
+                self._latest_bid[canonical] = payload.bid / 100000.0
+            if payload.HasField("ask"):
+                self._latest_ask[canonical] = payload.ask / 100000.0
+            bid = self._latest_bid.get(canonical)
+            ask = self._latest_ask.get(canonical)
+            spec = self.specs.get(canonical)
+            if bid and ask and ask >= bid and spec:
+                self.current_spread_points[canonical] = int(
+                    round((ask - bid) * (10 ** spec.digits))
+                )
+
+    def _resolve_pending_order(self, msg_id: str, result: dict) -> None:
+        target = msg_id if msg_id in self._pending_orders else None
+        if target is None and len(self._pending_orders) == 1:
+            target = next(iter(self._pending_orders))
+        if target:
+            self._order_results[target] = result
+            self._pending_orders[target].set()
+
+    def _handle_trade_and_bars(self, payload, msg_id: str) -> None:
+        if isinstance(payload, ProtoOAReconcileRes):
+            positions = []
+            with self._lock:
+                for p in payload.position:
+                    comment = getattr(p.tradeData, "comment", "")
+                    if not comment.startswith("AFIS_v1"):
+                        continue
+                    sid = int(p.tradeData.symbolId)
+                    sym = self._id_to_canonical.get(sid, "UNKNOWN")
+                    side = (
+                        "BUY"
+                        if p.tradeData.tradeSide == ProtoOATradeSide.BUY
+                        else "SELL"
+                    )
+                    positions.append(
                         {
-                            "username": uname,
-                            "ticket": order_res["ticket"],
-                            "symbol": symbol,
-                            "direction": sig["direction"],
-                            "lots": order_res["lots"],
-                            "entry_price": round(order_res["entry"], d),
-                            "stop_loss": round(sig["sl"], d),
-                            "take_profit": round(sig["tp"], d),
-                            "rr_ratio": sig["rr"],
-                            "ai_win_prob": ai_prob,
-                            "status": "OPEN",
+                            "ticket": int(p.positionId),
+                            "symbol": sym,
+                            "direction": side,
+                            "entry": float(getattr(p, "price", 0.0)),
+                            "sl": float(getattr(p, "stopLoss", 0.0)),
+                            "tp": float(getattr(p, "takeProfit", 0.0)),
                         }
                     )
-                    if chat_id:
-                        send_telegram_signal(
-                            symbol=symbol,
-                            direction=sig["direction"],
-                            entry=order_res["entry"],
-                            sl=sig["sl"],
-                            tp=sig["tp"],
-                            rr=sig["rr"],
-                            lots=order_res["lots"],
-                            ai_prob=ai_prob,
-                            username=uname,
-                            is_live=is_live,
-                            chat_id=chat_id,
-                        )
+                self.open_positions = positions
 
-                if latest_prices and ex.open_positions:
-                    ex.trail_breakeven_positions(latest_prices)
-
-                _update_broker_telemetry(
-                    cloud,
-                    uname,
+        elif isinstance(payload, ProtoOAExecutionEvent):
+            if payload.HasField("position"):
+                self._resolve_pending_order(
+                    msg_id,
                     {
-                        "ctrader_status": "CONNECTED",
-                        "ctrader_status_msg": "Connected • Scanning GBPUSD & XAUUSD",
-                        "ctrader_equity": round(float(ex.equity), 2),
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+                        "ok": True,
+                        "ticket": int(payload.position.positionId),
+                        "entry": float(getattr(payload.position, "price", 0.0)),
                     },
                 )
+            if payload.HasField("deal") and payload.deal.HasField(
+                "closePositionDetail"
+            ):
+                d = payload.deal.closePositionDetail
+                pid = int(payload.deal.positionId)
+                digits = getattr(d, "moneyDigits", self.money_digits)
+                net = (d.grossProfit + d.swap + d.commission) / (10 ** digits)
+                with self._lock:
+                    self.closed_pnl_by_position[pid] = round(net, 2)
 
-            if weekend:
-                time.sleep(300)
+        elif isinstance(payload, ProtoOAOrderErrorEvent):
+            err = (
+                f"{getattr(payload, 'errorCode', '')}: "
+                f"{getattr(payload, 'description', 'Order error')}"
+            )
+            self._resolve_pending_order(msg_id, {"ok": False, "error": err})
+
+        elif isinstance(payload, ProtoOAGetTrendbarsRes):
+            key = f"{payload.symbolId}_{payload.period}"
+            rows = []
+            for b in payload.trendbar:
+                low = b.low / 100000.0
+                rows.append(
+                    {
+                        "time": pd.to_datetime(
+                            b.utcTimestampInMinutes * 60, unit="s", utc=True
+                        ),
+                        "open": low + (b.deltaOpen / 100000.0),
+                        "high": low + (b.deltaHigh / 100000.0),
+                        "low": low,
+                        "close": low + (b.deltaClose / 100000.0),
+                    }
+                )
+            df = pd.DataFrame(rows)
+            if not df.empty:
+                df = df.set_index("time").sort_index()
+            self._bar_results[key] = df
+            if key in self._bar_events:
+                self._bar_events[key].set()
+
+    def _usd_to_account_rate(self) -> Optional[float]:
+        dep = self._assets_by_id.get(self.deposit_asset_id or -1, "")
+        if dep == "USD":
+            return 1.0
+        if self._conv_bid and self._conv_ask:
+            mid = (self._conv_bid + self._conv_ask) / 2.0
+            return (1.0 / mid) if self._fx_conv_inverted else mid
+        return None
+
+    def get_spread_pips(self, symbol: str) -> Optional[float]:
+        with self._lock:
+            spec = self.specs.get(symbol)
+            bid = self._latest_bid.get(symbol)
+            ask = self._latest_ask.get(symbol)
+            if not spec or not bid or not ask or ask < bid:
+                return None
+            return (ask - bid) * (10 ** spec.pip_position)
+
+    def _floor_volume(
+        self, spec: SymbolSpec, raw_vol_cents: int
+    ) -> Optional[int]:
+        vol = min(raw_vol_cents, spec.max_volume)
+        vol = (vol // spec.step_volume) * spec.step_volume
+        return vol if vol >= spec.min_volume else None
+
+    def get_ohlcv(
+        self, symbol: str, period_enum, count: int = 250
+    ) -> Optional[pd.DataFrame]:
+        with self._lock:
+            spec = self.specs.get(symbol)
+            if not spec:
+                return None
+
+        key = f"{spec.symbol_id}_{period_enum}"
+        evt = threading.Event()
+        self._bar_events[key] = evt
+        mins = {
+            ProtoOATrendbarPeriod.M5: 5,
+            ProtoOATrendbarPeriod.M15: 15,
+            ProtoOATrendbarPeriod.H1: 60,
+            ProtoOATrendbarPeriod.H4: 240,
+        }.get(period_enum, 15)
+
+        now_ms = int(time.time() * 1000)
+        lookback_ms = max(int(count * 2.2), count + 600) * mins * 60 * 1000
+        req = ProtoOAGetTrendbarsReq()
+        req.ctidTraderAccountId = self.account_id
+        req.symbolId = spec.symbol_id
+        req.period = period_enum
+        req.fromTimestamp = now_ms - lookback_ms
+        req.toTimestamp = now_ms
+        self._safe_send(req)
+
+        if not evt.wait(timeout=10.0):
+            return None
+        df = self._bar_results.get(key)
+        if df is None or df.empty:
+            return df
+        return df.iloc[:-1].tail(count)
+
+    def trail_breakeven_positions(
+        self, current_prices: Optional[Dict[str, float]] = None
+    ) -> None:
+        with self._lock:
+            snapshot = list(self.open_positions)
+
+        for pos in snapshot:
+            sym = pos["symbol"]
+            with self._lock:
+                spec = self.specs.get(sym)
+                bid = self._latest_bid.get(sym)
+                ask = self._latest_ask.get(sym)
+            if not spec:
                 continue
 
-            scan_public_market_signals(cloud, ai_shadow, telegram_sent_cache)
-            sync_closed_ctrader_trades(cloud, all_open_tickets, merged_pnl_map)
-            time.sleep(60)
-        except Exception as loop_err:
-            logging.error(f"Worker cycle error: {loop_err}")
-            time.sleep(15)
+            fallback = (current_prices or {}).get(sym)
+            buy_px = bid or fallback
+            sell_px = ask or fallback
+            if not buy_px or not sell_px:
+                continue
 
-if __name__ == "__main__":
-    run_ctrader_cloud_loop()
+            entry, sl, tp = pos["entry"], pos["sl"], pos["tp"]
+            direction = pos["direction"]
+            if not entry or not sl:
+                continue
+
+            pad = 0.5 * (10 ** (-spec.pip_position))
+            be = round(entry + (pad if direction == "BUY" else -pad), spec.digits)
+            if direction == "BUY":
+                risk_d = entry - sl
+                if risk_d <= 0 or buy_px < entry + 1.5 * risk_d or sl >= be:
+                    continue
+            else:
+                risk_d = sl - entry
+                if risk_d <= 0 or sell_px > entry - 1.5 * risk_d or sl <= be:
+                    continue
+
+            req = ProtoOAAmendPositionSLTPReq()
+            req.ctidTraderAccountId = self.account_id
+            req.positionId = int(pos["ticket"])
+            req.stopLoss = be
+            if tp > 0:
+                req.takeProfit = tp
+            self._safe_send(req)
+            with self._lock:
+                pos["sl"] = be
+
+    def place_market_order(
+        self,
+        symbol: str,
+        direction: str,
+        stop_loss: float,
+        take_profit: float,
+        risk_pct: float = 1.0,
+        entry_price: Optional[float] = None,
+    ) -> dict:
+        with self._lock:
+            spec = self.specs.get(symbol)
+            bid = self._latest_bid.get(symbol)
+            ask = self._latest_ask.get(symbol)
+            equity = self.equity
+            if not spec:
+                return {"ok": False, "error": f"{symbol} not resolved"}
+            if not bid or not ask:
+                return {"ok": False, "error": f"No live quote for {symbol}"}
+            if spec.trading_mode != ProtoOATradingMode.ENABLED:
+                return {"ok": False, "error": f"{spec.broker_name} disabled"}
+
+            ref = ask if direction == "BUY" else bid
+            stop_dist = abs(ref - stop_loss)
+            tp_dist = abs(take_profit - ref)
+            if stop_dist <= 0 or tp_dist <= 0:
+                return {"ok": False, "error": "Invalid SL/TP distance"}
+            if (ask - bid) > stop_dist * self.max_spread_to_stop:
+                return {"ok": False, "error": "Spread too wide"}
+
+            usd_to_acct = self._usd_to_account_rate()
+            if not usd_to_acct:
+                return {"ok": False, "error": "Missing USD conversion quote"}
+
+            risk_acct = equity * (risk_pct / 100.0)
+            units = risk_acct / (stop_dist * usd_to_acct)
+            vol_cents = self._floor_volume(spec, int(units * 100))
+            if vol_cents is None:
+                return {"ok": False, "error": "Size below broker minVolume"}
+
+        msg_id = uuid.uuid4().hex
+        evt = threading.Event()
+        self._pending_orders[msg_id] = evt
+
+        req = ProtoOANewOrderReq()
+        req.ctidTraderAccountId = self.account_id
+        req.symbolId = spec.symbol_id
+        req.orderType = ProtoOAOrderType.MARKET
+        req.tradeSide = (
+            ProtoOATradeSide.BUY if direction == "BUY" else ProtoOATradeSide.SELL
+        )
+        req.volume = vol_cents
+        req.relativeStopLoss = int(round(stop_dist * 100000))
+        req.relativeTakeProfit = int(round(tp_dist * 100000))
+        req.comment = "AFIS_v1_ALMS"
+        self._safe_send(req, client_msg_id=msg_id)
+
+        done = evt.wait(timeout=10.0)
+        self._pending_orders.pop(msg_id, None)
+        res = self._order_results.pop(msg_id, {})
+        if done and res.get("ok"):
+            return {
+                "ok": True,
+                "ticket": res["ticket"],
+                "lots": round(vol_cents / spec.lot_size, 4),
+                "volume": vol_cents,
+                "entry": res.get("entry") or entry_price or ref,
+            }
+        return {"ok": False, "error": res.get("error", "Order timeout")}
