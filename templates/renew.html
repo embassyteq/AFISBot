@@ -66,7 +66,7 @@
 {% endif %}
 
 <div class="form-box">
-  <form method="post" action="/renew">
+  <form method="post" action="/renew/submit">
     <input type="hidden" name="plan" value="{{ selected_plan }}" />
     <input type="hidden" name="network" value="{{ selected_network }}" />
 
@@ -87,3 +87,4 @@
 
 <p class="disclaimer-text">⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool designed for MetaTrader 5 and cTrader, and does not constitute financial, investment, or trading advice. Trading leveraged foreign exchange pairs [GBPUSD] and commodities [Gold / XAUUSD] carries a high level of risk and may not be suitable for all investors. Past backtest or simulated performance is not indicative of future results. You are solely responsible for your account configuration, risk per trade settings, and capital management—always test on a Demo account first and never trade with money you cannot afford to lose.</p>
 {% endblock %}
+
