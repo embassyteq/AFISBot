@@ -123,6 +123,16 @@ class CTraderOpenAPIExecutor:
         else:
             self._send_now(req, client_msg_id)
 
+    def disconnect(self) -> None:
+        self._reset_auth_state(clear_specs=False)
+        try:
+            if reactor.running:
+                reactor.callFromThread(self.client.stopService)
+            else:
+                self.client.stopService()
+        except Exception:
+            pass
+
     def _reset_auth_state(self, clear_specs: bool = False) -> None:
         with self._lock:
             self.app_authed = False
@@ -775,3 +785,4 @@ class CTraderOpenAPIExecutor:
                 "entry": res.get("entry") or entry_price or ref,
             }
         return {"ok": False, "error": res.get("error", "Order timeout")}
+
