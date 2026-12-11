@@ -1,6 +1,7 @@
 import io
 import base64
 from datetime import datetime, timezone
+import pandas as pd
 import qrcode
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
@@ -62,29 +63,16 @@ def make_qr_b64(wallet: str) -> str:
 def get_home_win_rate() -> str:
     df = cloud.fetch_trades(limit=5000)
     if not df.empty and "status" in df.columns:
-        closed = df[df["status"].isin(["WIN", "LOSS", "CLOSED"])]
+        statuses = df["status"].fillna("").astype(str).str.upper()
+        closed_mask = statuses.isin(["WIN", "LOSS", "CLOSED"])
+        closed = df[closed_mask]
         if len(closed) > 0:
-            wins = closed[(closed["status"] == "WIN") | (closed["pnl"] > 0)]
+            pnl_num = pd.to_numeric(closed.get("pnl"), errors="coerce").fillna(0.0)
+            wins = closed[(statuses[closed_mask] == "WIN") | (pnl_num > 0)]
             return f"{(len(wins) / len(closed) * 100.0):.1f}%"
     return "Tracking..."
 
 def _resolve_user_sidebar_data(user: dict) -> tuple[dict, str, str]:
-    if bool(user.get("is_owner", False)):
-        rec = {}
-        if cloud.client and user.get("username"):
-            rec = next(
-                iter(
-                    cloud.client.table("afis_users")
-                    .select("*")
-                    .eq("username", user["username"])
-                    .execute()
-                    .data
-                    or []
-                ),
-                {},
-            )
-        return rec, "Unlimited [Lifetime]", str(rec.get("email") or "")
-
     rec = {}
     if cloud.client and user.get("username"):
         rec = next(
@@ -98,8 +86,10 @@ def _resolve_user_sidebar_data(user: dict) -> tuple[dict, str, str]:
             ),
             {},
         )
-
     email = str(rec.get("email") or user.get("email") or "")
+    if bool(user.get("is_owner", False)):
+        return rec, "Unlimited [Lifetime]", email
+
     exp_str = str(rec.get("expires_at") or "")
     if exp_str:
         exp_dt = datetime.fromisoformat(exp_str.replace("Z", "+00:00"))
@@ -132,6 +122,7 @@ def get_base_context(request: Request, title: str, header_title: str, user: dict
             user_ctx["email"] = user_email
         telegram_chat_id = str(profile.get("telegram_chat_id") or "")
 
+    wr = get_home_win_rate()
     return {
         "request": request,
         "title": title,
@@ -141,6 +132,8 @@ def get_base_context(request: Request, title: str, header_title: str, user: dict
         "license_status": lic_status,
         "user_email": user_email,
         "telegram_chat_id": telegram_chat_id,
+        "win_rate": wr,
+        "win_rate_label": wr,
         "support_email": support_email,
         "whatsapp_url": wa_url,
         "telegram_url": tg_url,
