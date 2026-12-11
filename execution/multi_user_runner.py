@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,12 +15,13 @@ from core.alms_engine import evaluate_alms_setup
 from data.cloud_sync import AFISCloudSync
 from execution.ctrader_executor import CTraderOpenAPIExecutor
 from execution.live_execution import LiveExecutionVerifier
+from execution.worker_sharding import extract_inline_user_settings
 from risk.safety_guard import AFISSafetyGuard
 from utils.telegram_alert import send_telegram_signal
 
 RENEW_WINDOW_SECONDS = 5 * 86400
-MAX_CONCURRENT_USERS = 6
-CONNECT_STAGGER_SECONDS = 0.25
+MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
+CONNECT_STAGGER_SECONDS = 0.15
 
 class MultiUserCTraderRunner:
     """
@@ -83,7 +85,7 @@ class MultiUserCTraderRunner:
                         ex.disconnect()
                     except Exception:
                         pass
-                logging.info("Pruned inactive cTrader session [%s]", uname)
+                logging.info("Pruned inactive/re-sharded session [%s]", uname)
 
     @staticmethod
     def _token_needs_renewal(u: dict) -> bool:
@@ -304,7 +306,7 @@ class MultiUserCTraderRunner:
         pnl_map: dict = {}
         try:
             is_own = bool(u.get("is_owner", False))
-            user_cfg = cloud.get_user_settings(uname)
+            user_cfg = extract_inline_user_settings(u)
             chat_id = str(
                 u.get("telegram_chat_id") or (admin_chat if is_own else "")
             ).strip()
@@ -503,3 +505,4 @@ class MultiUserCTraderRunner:
                     )
 
         return all_open_tickets, merged_pnl_map
+
