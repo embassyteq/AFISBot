@@ -1,6 +1,8 @@
 import os
 import sys
 import time
+import json
+import urllib.request
 import logging
 from datetime import datetime, timezone
 import pandas as pd
@@ -26,6 +28,37 @@ def _is_market_weekend(now_utc: datetime) -> bool:
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
+
+def _send_closed_trade_telegram(
+    chat_id: str,
+    username: str,
+    symbol: str,
+    direction: str,
+    ticket: int,
+    status: str,
+    net_pnl: float | None,
+) -> None:
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not bot_token or not chat_id:
+        return
+    badge = "✅ WIN" if status == "WIN" else ("❌ LOSS" if status == "LOSS" else "⚪ CLOSED")
+    pnl_line = f"\n• Net P&L: ${net_pnl:+,.2f}" if net_pnl is not None else ""
+    text = (
+        f"🔔 AFISBot Trade Settled [{badge}]\n"
+        f"• Pair: {symbol} ({direction})\n"
+        f"• Ticket: #{ticket}\n"
+        f"• Account: {username}{pnl_line}"
+    )
+    try:
+        url = f"https://telegram.org{bot_token}/sendMessage"
+        payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=payload, headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=8.0):
+            pass
+    except Exception as e:
+        logging.warning("Closed trade Telegram alert warning [%s]: %s", username, e)
 
 def scan_public_market_signals(
     cloud: AFISCloudSync,
@@ -108,13 +141,14 @@ def sync_closed_ctrader_trades(
     shard: WorkerShardCoordinator,
     active_tickets: set,
     pnl_map: dict,
+    chat_by_user: dict,
 ) -> None:
     if not cloud.client:
         return
     try:
         res = (
             cloud.client.table("afis_trades")
-            .select("id,ticket,username")
+            .select("id,ticket,username,symbol,direction")
             .eq("status", "OPEN")
             .execute()
         )
@@ -126,14 +160,29 @@ def sync_closed_ctrader_trades(
             if ticket and int(ticket) not in active_tickets:
                 t_int = int(ticket)
                 if t_int in pnl_map:
-                    net_pnl = pnl_map.pop(t_int)
+                    net_pnl = round(float(pnl_map.pop(t_int)), 2)
                     status = "WIN" if net_pnl > 0 else "LOSS"
-                    upd = {"status": status, "pnl": round(net_pnl, 2)}
+                    upd = {"status": status, "pnl": net_pnl}
                 else:
-                    upd = {"status": "CLOSED"}
+                    net_pnl = None
+                    status = "CLOSED"
+                    upd = {"status": status}
+
                 cloud.client.table("afis_trades").update(upd).eq(
                     "id", row["id"]
                 ).execute()
+
+                cid = chat_by_user.get(uname, "")
+                if cid:
+                    _send_closed_trade_telegram(
+                        chat_id=cid,
+                        username=uname,
+                        symbol=str(row.get("symbol") or ""),
+                        direction=str(row.get("direction") or ""),
+                        ticket=t_int,
+                        status=status,
+                        net_pnl=net_pnl,
+                    )
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
 
@@ -172,6 +221,16 @@ def run_ctrader_cloud_loop():
                 len(active_users),
             )
 
+            chat_by_user = {}
+            for u in active_users:
+                uname = str(u.get("username") or "").strip()
+                is_own = bool(u.get("is_owner", False))
+                cid = str(
+                    u.get("telegram_chat_id") or (admin_chat if is_own else "")
+                ).strip()
+                if uname and cid:
+                    chat_by_user[uname] = cid
+
             all_open_tickets, merged_pnl_map = runner.run_cycle(
                 cloud=cloud,
                 ai_shadow=ai_shadow,
@@ -188,7 +247,7 @@ def run_ctrader_cloud_loop():
                 cloud, shard, ai_shadow, telegram_sent_cache
             )
             sync_closed_ctrader_trades(
-                cloud, shard, all_open_tickets, merged_pnl_map
+                cloud, shard, all_open_tickets, merged_pnl_map, chat_by_user
             )
             time.sleep(60)
         except Exception as loop_err:
@@ -197,4 +256,3 @@ def run_ctrader_cloud_loop():
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
-
