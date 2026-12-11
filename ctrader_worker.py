@@ -9,6 +9,7 @@ import yfinance as yf
 from core.alms_engine import evaluate_alms_setup
 from ai.setup_classifier import AFISShadowClassifier
 from execution.multi_user_runner import MultiUserCTraderRunner
+from execution.worker_sharding import WorkerShardCoordinator
 from data.cloud_sync import AFISCloudSync
 from utils.telegram_alert import send_telegram_signal
 
@@ -26,93 +27,15 @@ def _is_market_weekend(now_utc: datetime) -> bool:
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
 
-def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
-    accounts = []
-    now_utc = datetime.now(timezone.utc)
-    if not cloud.client:
-        return accounts
-    res = cloud.client.table("afis_users").select("*").execute()
-    for row in res.data or []:
-        is_own = bool(row.get("is_owner", False))
-        if not is_own:
-            if not row.get("license_active", False):
-                continue
-            if row.get("expires_at"):
-                exp = datetime.fromisoformat(
-                    row["expires_at"].replace("Z", "+00:00")
-                )
-                if exp <= now_utc:
-                    continue
-        has_token = bool(
-            row.get("ctrader_access_token") or row.get("ctrader_refresh_token")
-        )
-        if (
-            row.get("ctrader_client_id")
-            and row.get("ctrader_client_secret")
-            and has_token
-            and str(row.get("ctrader_account_id", "")).strip().isdigit()
-        ):
-            accounts.append(row)
-    return accounts
-
-def load_licensed_telegram_recipients(cloud: AFISCloudSync) -> list[dict]:
-    recipients = []
-    now_utc = datetime.now(timezone.utc)
-    admin_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    admin_added = False
-
-    if cloud.client:
-        res = (
-            cloud.client.table("afis_users")
-            .select(
-                "username, is_owner, license_active, expires_at, "
-                "telegram_chat_id"
-            )
-            .execute()
-        )
-        for row in res.data or []:
-            uname = row.get("username", "")
-            is_own = bool(row.get("is_owner", False))
-            if not is_own:
-                if not row.get("license_active", False):
-                    continue
-                if row.get("expires_at"):
-                    exp = datetime.fromisoformat(
-                        row["expires_at"].replace("Z", "+00:00")
-                    )
-                    if exp <= now_utc:
-                        continue
-
-            user_cfg = cloud.get_user_settings(uname)
-            if not user_cfg.get("bot_running", True):
-                continue
-
-            cid = str(
-                row.get("telegram_chat_id") or (admin_chat if is_own else "")
-            ).strip()
-            if cid:
-                recipients.append(
-                    {
-                        "username": uname,
-                        "chat_id": cid,
-                        "min_rr": float(user_cfg.get("min_rr", 2.0) or 2.0),
-                    }
-                )
-                if cid == admin_chat:
-                    admin_added = True
-
-    if admin_chat and not admin_added:
-        recipients.append(
-            {"username": "admin", "chat_id": admin_chat, "min_rr": 2.0}
-        )
-    return recipients
-
 def scan_public_market_signals(
     cloud: AFISCloudSync,
+    shard: WorkerShardCoordinator,
     ai_shadow: AFISShadowClassifier,
     sent_cache: dict,
 ) -> None:
-    recipients = load_licensed_telegram_recipients(cloud)
+    if not shard.is_leader:
+        return
+    recipients = shard.fetch_paginated_telegram_recipients(cloud)
     if not recipients:
         return
 
@@ -181,18 +104,24 @@ def scan_public_market_signals(
             logging.warning(f"Public scanner warning ({sym}): {e}")
 
 def sync_closed_ctrader_trades(
-    cloud: AFISCloudSync, active_tickets: set, pnl_map: dict
+    cloud: AFISCloudSync,
+    shard: WorkerShardCoordinator,
+    active_tickets: set,
+    pnl_map: dict,
 ) -> None:
     if not cloud.client:
         return
     try:
         res = (
             cloud.client.table("afis_trades")
-            .select("id,ticket")
+            .select("id,ticket,username")
             .eq("status", "OPEN")
             .execute()
         )
         for row in res.data or []:
+            uname = str(row.get("username") or "").strip()
+            if uname and not shard.owns_username(uname):
+                continue
             ticket = row.get("ticket")
             if ticket and int(ticket) not in active_tickets:
                 t_int = int(ticket)
@@ -209,12 +138,20 @@ def sync_closed_ctrader_trades(
         logging.warning(f"Closed trade sync warning: {e}")
 
 def run_ctrader_cloud_loop():
-    logging.info("Starting AFIS v1.0 Multi-User cTrader & Telegram Worker...")
     cloud = AFISCloudSync()
     ai_shadow = AFISShadowClassifier()
-    runner = MultiUserCTraderRunner(max_workers=6)
+    shard = WorkerShardCoordinator()
+    runner = MultiUserCTraderRunner()
     telegram_sent_cache = {}
     admin_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+    idx, total = shard.heartbeat_and_resolve_shard(cloud, active_count=0)
+    logging.info(
+        "Starting AFIS Sharded Worker [%s] (Shard %d/%d)...",
+        shard.worker_id,
+        idx + 1,
+        total,
+    )
 
     while True:
         try:
@@ -224,7 +161,17 @@ def run_ctrader_cloud_loop():
             if not cloud.is_connected():
                 cloud = AFISCloudSync()
 
-            active_users = load_active_ctrader_accounts(cloud)
+            idx, total = shard.heartbeat_and_resolve_shard(
+                cloud, active_count=len(runner.executors)
+            )
+            active_users = shard.fetch_shard_ctrader_accounts(cloud)
+            logging.info(
+                "[Shard %d/%d] Processing %d active accounts",
+                idx + 1,
+                total,
+                len(active_users),
+            )
+
             all_open_tickets, merged_pnl_map = runner.run_cycle(
                 cloud=cloud,
                 ai_shadow=ai_shadow,
@@ -237,8 +184,12 @@ def run_ctrader_cloud_loop():
                 time.sleep(300)
                 continue
 
-            scan_public_market_signals(cloud, ai_shadow, telegram_sent_cache)
-            sync_closed_ctrader_trades(cloud, all_open_tickets, merged_pnl_map)
+            scan_public_market_signals(
+                cloud, shard, ai_shadow, telegram_sent_cache
+            )
+            sync_closed_ctrader_trades(
+                cloud, shard, all_open_tickets, merged_pnl_map
+            )
             time.sleep(60)
         except Exception as loop_err:
             logging.error(f"Worker cycle error: {loop_err}")
@@ -246,3 +197,4 @@ def run_ctrader_cloud_loop():
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
+
