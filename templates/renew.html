@@ -11,13 +11,6 @@
   <strong>Current License Expiration:</strong> <code>{{ exp_display }}</code>
 </div>
 
-{% if flash_ok %}
-<div class="alert-ok">{{ flash_ok }}</div>
-{% endif %}
-{% if flash_err %}
-<div class="alert-err">{{ flash_err }}</div>
-{% endif %}
-
 <form method="get" action="/renew" id="renewPlanForm">
   <label class="field-label" for="planSelect">Choose Renewal Plan</label>
   <select id="planSelect" name="plan" onchange="this.form.submit()">
@@ -86,5 +79,22 @@
 <hr class="divider" />
 
 <p class="disclaimer-text">⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool designed for MetaTrader 5 and cTrader, and does not constitute financial, investment, or trading advice. Trading leveraged foreign exchange pairs [GBPUSD] and commodities [Gold / XAUUSD] carries a high level of risk and may not be suitable for all investors. Past backtest or simulated performance is not indicative of future results. You are solely responsible for your account configuration, risk per trade settings, and capital management—always test on a Demo account first and never trade with money you cannot afford to lose.</p>
+
+{% if flash_ok or flash_err %}
+<div class="modal-backdrop open" id="renewResultModal" onclick="if(event.target===this)this.classList.remove('open');">
+  <div class="modal-box">
+    <div class="row-between" style="margin-bottom: 12px;">
+      <strong>{{ "✅ Renewal Submitted" if flash_ok else "⚠️ Renewal Notice" }}</strong>
+      <button type="button" class="icon-btn" onclick="document.getElementById('renewResultModal').classList.remove('open');">✕</button>
+    </div>
+    {% if flash_ok %}
+    <div class="alert-ok" style="margin-bottom: 14px;">{{ flash_ok }}</div>
+    {% else %}
+    <div class="alert-err" style="margin-bottom: 14px;">{{ flash_err }}</div>
+    {% endif %}
+    <button type="button" class="btn-primary" onclick="document.getElementById('renewResultModal').classList.remove('open');">OK</button>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
