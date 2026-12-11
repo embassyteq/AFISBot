@@ -1,0 +1,266 @@
+import logging
+import os
+import socket
+import uuid
+import zlib
+from datetime import datetime, timedelta, timezone
+from typing import List, Tuple
+
+from data.cloud_sync import AFISCloudSync
+
+HEARTBEAT_TTL_SECONDS = 45
+PAGE_SIZE = 1000
+
+class WorkerShardCoordinator:
+    """
+    Dynamic consistent-hash shard coordinator backed by Supabase.
+    Supports 1 to 500+ Railway worker replicas (10,000+ active users)
+    with automatic failover when replicas scale up or down.
+    """
+
+    def __init__(self, worker_id: str = ""):
+        env_id = (
+            worker_id
+            or os.getenv("WORKER_ID", "").strip()
+            or os.getenv("RAILWAY_REPLICA_ID", "").strip()
+        )
+        if not env_id:
+            host = socket.gethostname()
+            env_id = f"{host}-{uuid.uuid4().hex[:8]}"
+        self.worker_id = env_id
+        self.shard_index = 0
+        self.total_shards = 1
+
+    def heartbeat_and_resolve_shard(
+        self, cloud: AFISCloudSync, active_count: int = 0
+    ) -> Tuple[int, int]:
+        if not cloud.client:
+            self.shard_index, self.total_shards = 0, 1
+            return 0, 1
+
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(seconds=HEARTBEAT_TTL_SECONDS)).isoformat()
+        try:
+            cloud.client.table("afis_workers").upsert(
+                {
+                    "worker_id": self.worker_id,
+                    "last_seen": now.isoformat(),
+                    "active_accounts": int(active_count),
+                }
+            ).execute()
+
+            cloud.client.table("afis_workers").delete().lt(
+                "last_seen", cutoff
+            ).execute()
+
+            res = (
+                cloud.client.table("afis_workers")
+                .select("worker_id")
+                .gte("last_seen", cutoff)
+                .execute()
+            )
+            live_ids = sorted(
+                {
+                    str(r["worker_id"]).strip()
+                    for r in (res.data or [])
+                    if r.get("worker_id")
+                }
+            )
+            if self.worker_id not in live_ids:
+                live_ids.append(self.worker_id)
+                live_ids.sort()
+
+            self.total_shards = max(1, len(live_ids))
+            self.shard_index = live_ids.index(self.worker_id)
+        except Exception as e:
+            logging.warning(
+                "Shard coordinator fallback [%s]: %s", self.worker_id, e
+            )
+            self.shard_index, self.total_shards = 0, 1
+
+        return self.shard_index, self.total_shards
+
+    def owns_username(self, username: str) -> bool:
+        if self.total_shards <= 1:
+            return True
+        clean = (username or "").strip().lower().encode("utf-8")
+        bucket = zlib.crc32(clean) % self.total_shards
+        return bucket == self.shard_index
+
+    @property
+    def is_leader(self) -> bool:
+        return self.shard_index == 0
+
+    def fetch_shard_ctrader_accounts(
+        self, cloud: AFISCloudSync
+    ) -> List[dict]:
+        """
+        Paginates through afis_users in 1,000-row chunks and filters
+        deterministically to only the accounts owned by this shard.
+        """
+        if not cloud.client:
+            return []
+
+        owned: List[dict] = []
+        now_utc = datetime.now(timezone.utc)
+        offset = 0
+
+        while True:
+            res = (
+                cloud.client.table("afis_users")
+                .select("*")
+                .range(offset, offset + PAGE_SIZE - 1)
+                .execute()
+            )
+            rows = res.data or []
+            if not rows:
+                break
+
+            for row in rows:
+                uname = str(row.get("username") or "").strip()
+                if not uname or not self.owns_username(uname):
+                    continue
+
+                is_own = bool(row.get("is_owner", False))
+                if not is_own:
+                    if not row.get("license_active", False):
+                        continue
+                    if row.get("expires_at"):
+                        exp = datetime.fromisoformat(
+                            row["expires_at"].replace("Z", "+00:00")
+                        )
+                        if exp <= now_utc:
+                            continue
+
+                has_token = bool(
+                    row.get("ctrader_access_token")
+                    or row.get("ctrader_refresh_token")
+                )
+                if (
+                    row.get("ctrader_client_id")
+                    and row.get("ctrader_client_secret")
+                    and has_token
+                    and str(row.get("ctrader_account_id", "")).strip().isdigit()
+                ):
+                    owned.append(row)
+
+            if len(rows) < PAGE_SIZE:
+                break
+            offset += PAGE_SIZE
+
+        return owned
+
+    def fetch_paginated_telegram_recipients(
+        self, cloud: AFISCloudSync
+    ) -> List[dict]:
+        """
+        Leader-only paginated recipient loader that extracts risk settings
+        directly from afis_users without per-user N+1 queries.
+        """
+        if not cloud.client or not self.is_leader:
+            return []
+
+        recipients: List[dict] = []
+        now_utc = datetime.now(timezone.utc)
+        admin_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        admin_added = False
+        offset = 0
+
+        while True:
+            res = (
+                cloud.client.table("afis_users")
+                .select(
+                    "username, is_owner, license_active, expires_at, "
+                    "telegram_chat_id, bot_running, min_rr"
+                )
+                .range(offset, offset + PAGE_SIZE - 1)
+                .execute()
+            )
+            rows = res.data or []
+            if not rows:
+                break
+
+            for row in rows:
+                uname = str(row.get("username") or "").strip()
+                if not uname:
+                    continue
+                is_own = bool(row.get("is_owner", False))
+                if not is_own:
+                    if not row.get("license_active", False):
+                        continue
+                    if row.get("expires_at"):
+                        exp = datetime.fromisoformat(
+                            row["expires_at"].replace("Z", "+00:00")
+                        )
+                        if exp <= now_utc:
+                            continue
+
+                running = (
+                    bool(row.get("bot_running", True))
+                    if row.get("bot_running") is not None
+                    else True
+                )
+                if not running:
+                    continue
+
+                cid = str(
+                    row.get("telegram_chat_id")
+                    or (admin_chat if is_own else "")
+                ).strip()
+                if cid:
+                    recipients.append(
+                        {
+                            "username": uname,
+                            "chat_id": cid,
+                            "min_rr": float(row.get("min_rr") or 2.0),
+                        }
+                    )
+                    if cid == admin_chat:
+                        admin_added = True
+
+            if len(rows) < PAGE_SIZE:
+                break
+            offset += PAGE_SIZE
+
+        if admin_chat and not admin_added:
+            recipients.append(
+                {"username": "admin", "chat_id": admin_chat, "min_rr": 2.0}
+            )
+        return recipients
+
+def extract_inline_user_settings(row: dict) -> dict:
+    """
+    Reads user risk settings directly from an already-fetched afis_users row,
+    eliminating per-user Supabase round-trips at 10,000+ user scale.
+    """
+    return {
+        "bot_running": (
+            bool(row.get("bot_running", True))
+            if row.get("bot_running") is not None
+            else True
+        ),
+        "risk_per_trade_pct": float(
+            row.get("risk_per_trade_pct")
+            if row.get("risk_per_trade_pct") is not None
+            else 0.0
+        ),
+        "min_rr": float(
+            row.get("min_rr") if row.get("min_rr") is not None else 0.0
+        ),
+        "max_daily_trades": int(
+            row.get("max_daily_trades")
+            if row.get("max_daily_trades") is not None
+            else 0
+        ),
+        "max_open_trades": int(
+            row.get("max_open_trades")
+            if row.get("max_open_trades") is not None
+            else 0
+        ),
+        "daily_loss_limit_pct": float(
+            row.get("daily_loss_limit_pct")
+            if row.get("daily_loss_limit_pct") is not None
+            else 0.0
+        ),
+    }
+
