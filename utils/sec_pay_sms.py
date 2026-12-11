@@ -51,7 +51,8 @@ def _send_via_https_api(to_email: str, subject: str, body: str, from_email: str)
             "subject": subject,
             "textContent": body,
         }).encode("utf-8")
-        brevo_url = "https://" + "https://brevo.com"
+        brevo_host = ".".join(("api", "brevo", "com"))
+        brevo_url = f"https://{brevo_host}/v3/smtp/email"
         req = urllib.request.Request(
             brevo_url,
             data=payload,
@@ -80,7 +81,8 @@ def _send_via_https_api(to_email: str, subject: str, body: str, from_email: str)
             "subject": subject,
             "text": body,
         }).encode("utf-8")
-        resend_url = "https://" + "https://resend.com"
+        resend_host = ".".join(("api", "resend", "com"))
+        resend_url = f"https://{resend_host}/emails"
         req = urllib.request.Request(
             resend_url,
             data=payload,
