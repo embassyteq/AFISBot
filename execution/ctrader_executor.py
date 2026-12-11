@@ -73,6 +73,8 @@ class CTraderOpenAPIExecutor:
         self.token_authed = False
         self.account_authed = False
         self.authenticated = False
+        self._bootstrap_requested = False
+        self._specs_requested = False
         self._allowed_accounts: Dict[int, bool] = {}
         self._auth_stage_error: Optional[str] = None
         self.last_error: Optional[str] = None
@@ -175,6 +177,8 @@ class CTraderOpenAPIExecutor:
             self.token_authed = False
             self.account_authed = False
             self.authenticated = False
+            self._bootstrap_requested = False
+            self._specs_requested = False
             self._allowed_accounts.clear()
             self._auth_stage_error = None
             self.last_error = None
@@ -191,6 +195,18 @@ class CTraderOpenAPIExecutor:
             return "account_list"
         return "account_id"
 
+    def _bootstrap_diag(self) -> str:
+        missing = []
+        if self.deposit_asset_id is None:
+            missing.append("trader")
+        if not self._assets_by_id:
+            missing.append("assets")
+        if not self._light_symbols:
+            missing.append("symbols_list")
+        if not self.specs:
+            missing.append("symbol_specs")
+        return ",".join(missing) or "ready"
+
     def start(self) -> bool:
         with self._lock:
             already_authed = (
@@ -198,9 +214,11 @@ class CTraderOpenAPIExecutor:
                 and self.account_authed
                 and self.client is not None
             )
+            need_bootstrap = not self._bootstrap_requested
 
         if already_authed:
-            self._safe_send_bootstrap()
+            if need_bootstrap:
+                self._safe_send_bootstrap()
         else:
             self._reset_auth_state(clear_specs=True)
             if not reactor.running:
@@ -211,17 +229,21 @@ class CTraderOpenAPIExecutor:
                 reactor.callFromThread(self._bind_and_start_client)
 
         for _ in range(90):
-            if (
-                self.account_authed
-                and self.authenticated
-                and self.specs
-                and self.deposit_asset_id is not None
-            ):
+            with self._lock:
+                done = (
+                    self.account_authed
+                    and self.authenticated
+                    and bool(self.specs)
+                    and self.deposit_asset_id is not None
+                )
+                err = self._auth_stage_error or self.last_error
+            if done:
                 return True
-            if self._auth_stage_error or self.last_error:
+            if err:
                 return False
             time.sleep(0.5)
-        self.last_error = "Symbol sync timeout (45s)"
+
+        self.last_error = f"missing:{self._bootstrap_diag()}"
         return False
 
     def ensure_connected(self) -> bool:
@@ -325,6 +347,8 @@ class CTraderOpenAPIExecutor:
             self.token_authed = False
             self.account_authed = False
             self.authenticated = False
+            self._bootstrap_requested = False
+            self._specs_requested = False
         logging.warning("Disconnected from cTrader")
 
     @staticmethod
@@ -383,6 +407,11 @@ class CTraderOpenAPIExecutor:
                 return
 
     def _request_bootstrap_metadata(self):
+        with self._lock:
+            if self._bootstrap_requested:
+                return
+            self._bootstrap_requested = True
+
         for req_cls in (
             ProtoOATraderReq,
             ProtoOAAssetListReq,
@@ -408,31 +437,33 @@ class CTraderOpenAPIExecutor:
         self._safe_send(r_req)
 
     def _maybe_fetch_full_specs(self):
-        if (
-            not self._assets_by_id
-            or not self._light_symbols
-            or self.deposit_asset_id is None
-        ):
-            return
-
-        ids_to_fetch = []
-        pending_map: Dict[int, str] = {}
-        for canonical in ("GBPUSD", "XAUUSD"):
-            match = self._resolve_light_symbol(canonical)
-            if match:
-                pending_map[match.symbolId] = canonical
-                ids_to_fetch.append(match.symbolId)
-
-        self._find_usd_conversion_symbol()
-        if self._fx_conv_id and self._fx_conv_id not in ids_to_fetch:
-            ids_to_fetch.append(self._fx_conv_id)
-
         with self._lock:
-            self._id_to_canonical = pending_map
+            if (
+                self._specs_requested
+                or not self._assets_by_id
+                or not self._light_symbols
+                or self.deposit_asset_id is None
+            ):
+                return
 
-        if not ids_to_fetch:
-            self.last_error = "Neither GBPUSD nor XAUUSD matched on broker"
-            return
+            ids_to_fetch = []
+            pending_map: Dict[int, str] = {}
+            for canonical in ("GBPUSD", "XAUUSD"):
+                match = self._resolve_light_symbol(canonical)
+                if match:
+                    pending_map[match.symbolId] = canonical
+                    ids_to_fetch.append(match.symbolId)
+
+            self._find_usd_conversion_symbol()
+            if self._fx_conv_id and self._fx_conv_id not in ids_to_fetch:
+                ids_to_fetch.append(self._fx_conv_id)
+
+            if not ids_to_fetch:
+                self.last_error = "Neither GBPUSD nor XAUUSD matched on broker"
+                return
+
+            self._specs_requested = True
+            self._id_to_canonical = pending_map
 
         sym_req = ProtoOASymbolByIdReq()
         sym_req.ctidTraderAccountId = self.account_id
