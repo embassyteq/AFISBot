@@ -1,10 +1,11 @@
+import asyncio
 import traceback
 from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from routes.shared import get_base_context, get_current_user, log_admin_action, templates
-from utils.admin_mailer import list_license_users, send_license_email
+from utils.admin_mailer import list_license_users, send_license_email_batch
 from utils.app_settings import get_live_plans, save_plan_prices
 from utils.sec_pay_sms import get_secret
 
@@ -84,7 +85,21 @@ async def email_users(
     )
     if not emails:
         return RedirectResponse("/admin/settings?section=email&msg=Selected+user+has+no+email#sec-email", status_code=303)
-    count = send_license_email(emails, subject.strip(), body.strip())
-    log_admin_action(user["username"], "SENT_ADMIN_EMAIL", target if target != "all" else "all_users", f"Sent={count} | {subject.strip()[:40]}")
-    return RedirectResponse(f"/admin/settings?section=email&msg={quote_plus(f'Sent to {count} user(s)')}#sec-email", status_code=303)
+
+    try:
+        count, err = await asyncio.wait_for(
+            asyncio.to_thread(send_license_email_batch, emails, subject.strip(), body.strip()),
+            timeout=20.0,
+        )
+    except asyncio.TimeoutError:
+        count, err = 0, "Mail request timed out (Railway blocks SMTP ports — add RESEND_API_KEY in Railway Variables)"
+    except Exception as exc:
+        count, err = 0, str(exc)
+
+    if count > 0:
+        log_admin_action(user["username"], "SENT_ADMIN_EMAIL", target if target != "all" else "all_users", f"Sent={count} | {subject.strip()[:40]}")
+        status_msg = f"✅ Sent to {count}/{len(emails)} user(s)"
+    else:
+        status_msg = f"⚠️ Mail failed: {err or 'Check email settings'}"
+    return RedirectResponse(f"/admin/settings?section=email&msg={quote_plus(status_msg)}#sec-email", status_code=303)
 
