@@ -65,12 +65,7 @@ class CTraderOpenAPIExecutor:
         }
         self.max_spread_to_stop = max_spread_to_stop
 
-        host = (
-            EndPoints.PROTOBUF_LIVE_HOST
-            if is_live
-            else EndPoints.PROTOBUF_DEMO_HOST
-        )
-        self.client = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
+        self.client: Optional[Client] = None
 
         self._lock = threading.RLock()
         self.tcp_connected = False
@@ -111,6 +106,8 @@ class CTraderOpenAPIExecutor:
         self._order_results: Dict[str, dict] = {}
 
     def _send_now(self, req, client_msg_id: Optional[str] = None) -> None:
+        if not self.client:
+            return
         if not client_msg_id:
             self.client.send(req)
             return
@@ -141,27 +138,35 @@ class CTraderOpenAPIExecutor:
         except Exception as e:
             return f"TLS probe failed ({host}:{port} -> {type(e).__name__}: {e})"
 
+    def _stop_old_client_now(self) -> None:
+        old = self.client
+        self.client = None
+        if old is not None:
+            try:
+                old.stopService()
+            except Exception:
+                pass
+
     def _bind_and_start_client(self) -> None:
+        self._stop_old_client_now()
         host = (
             EndPoints.PROTOBUF_LIVE_HOST
             if self.is_live
             else EndPoints.PROTOBUF_DEMO_HOST
         )
-        self.client = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
-        self.client.setConnectedCallback(self._on_connected)
-        self.client.setDisconnectedCallback(self._on_disconnected)
-        self.client.setMessageReceivedCallback(self._on_message)
-        self.client.startService()
+        c = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
+        c.setConnectedCallback(self._on_connected)
+        c.setDisconnectedCallback(self._on_disconnected)
+        c.setMessageReceivedCallback(self._on_message)
+        self.client = c
+        c.startService()
 
     def disconnect(self) -> None:
         self._reset_auth_state(clear_specs=False)
-        try:
-            if reactor.running:
-                reactor.callFromThread(self.client.stopService)
-            else:
-                self.client.stopService()
-        except Exception:
-            pass
+        if reactor.running:
+            reactor.callFromThread(self._stop_old_client_now)
+        else:
+            self._stop_old_client_now()
 
     def _reset_auth_state(self, clear_specs: bool = False) -> None:
         with self._lock:
@@ -187,13 +192,19 @@ class CTraderOpenAPIExecutor:
         return "account_id"
 
     def start(self) -> bool:
-        self._reset_auth_state(clear_specs=True)
-        if not reactor.running:
-            threading.Thread(
-                target=self._run_reactor, daemon=True
-            ).start()
+        with self._lock:
+            already_authed = self.tcp_connected and self.account_authed and self.client is not None
+
+        if already_authed:
+            self._safe_send_bootstrap()
         else:
-            reactor.callFromThread(self._bind_and_start_client)
+            self._reset_auth_state(clear_specs=True)
+            if not reactor.running:
+                threading.Thread(
+                    target=self._run_reactor, daemon=True
+                ).start()
+            else:
+                reactor.callFromThread(self._bind_and_start_client)
 
         for _ in range(50):
             if (
@@ -300,7 +311,7 @@ class CTraderOpenAPIExecutor:
         req = ProtoOAApplicationAuthReq()
         req.clientId = self.client_id
         req.clientSecret = self.client_secret
-        self.client.send(req)
+        self._send_now(req)
 
     def _on_disconnected(self, client, reason):
         with self._lock:
@@ -374,7 +385,13 @@ class CTraderOpenAPIExecutor:
         ):
             req = req_cls()
             req.ctidTraderAccountId = self.account_id
-            self.client.send(req)
+            self._send_now(req)
+
+    def _safe_send_bootstrap(self):
+        if reactor.running:
+            reactor.callFromThread(self._request_bootstrap_metadata)
+        else:
+            self._request_bootstrap_metadata()
 
     def refresh_account_and_positions(self):
         t_req = ProtoOATraderReq()
@@ -415,16 +432,16 @@ class CTraderOpenAPIExecutor:
         sym_req = ProtoOASymbolByIdReq()
         sym_req.ctidTraderAccountId = self.account_id
         sym_req.symbolId.extend(ids_to_fetch)
-        self.client.send(sym_req)
+        self._send_now(sym_req)
 
         spot_req = ProtoOASubscribeSpotsReq()
         spot_req.ctidTraderAccountId = self.account_id
         spot_req.symbolId.extend(ids_to_fetch)
-        self.client.send(spot_req)
+        self._send_now(spot_req)
 
         rec_req = ProtoOAReconcileReq()
         rec_req.ctidTraderAccountId = self.account_id
-        self.client.send(rec_req)
+        self._send_now(rec_req)
 
     def _on_message(self, client, message):
         payload = Protobuf.extract(message)
@@ -450,7 +467,7 @@ class CTraderOpenAPIExecutor:
                 self.app_authed = True
             req = ProtoOAGetAccountListByAccessTokenReq()
             req.accessToken = self.access_token
-            self.client.send(req)
+            self._send_now(req)
 
         elif isinstance(payload, ProtoOAGetAccountListByAccessTokenRes):
             rows = [
@@ -488,7 +505,7 @@ class CTraderOpenAPIExecutor:
             req = ProtoOAAccountAuthReq()
             req.ctidTraderAccountId = self.account_id
             req.accessToken = self.access_token
-            self.client.send(req)
+            self._send_now(req)
 
         elif isinstance(payload, ProtoOAAccountAuthRes):
             with self._lock:
