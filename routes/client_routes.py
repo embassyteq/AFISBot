@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 import yfinance as yf
 from fastapi import APIRouter, Request, Form
@@ -16,6 +16,7 @@ from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
 from ai.setup_classifier import AFISShadowClassifier
 
 router = APIRouter()
+
 
 def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
     uname = user["username"]
@@ -81,7 +82,11 @@ async def dashboard_page(
     trades = df.to_dict(orient="records") if not df.empty else []
 
     raw_scan = profile.get("ctrader_last_scan")
-    last_scan_local = format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
+    last_scan_local = (
+        format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
+    )
+    raw_tok_exp = profile.get("ctrader_token_expires_at")
+    tok_exp_local = format_local_dt(raw_tok_exp) if raw_tok_exp else ""
     raw_status = str(profile.get("ctrader_status") or "").upper()
     if profile.get("ctrader_account_id") and not profile.get("ctrader_access_token"):
         raw_status = "REJECTED"
@@ -109,6 +114,10 @@ async def dashboard_page(
             "ctrader_status_msg": profile.get("ctrader_status_msg") or "",
             "ctrader_equity": float(profile.get("ctrader_equity") or 0.0),
             "ctrader_last_scan": last_scan_local,
+            "ctrader_token_expiry": tok_exp_local,
+            "ctrader_auto_renew": bool(
+                (profile.get("ctrader_refresh_token") or "").strip()
+            ),
         }
     )
     return templates.TemplateResponse("dashboard.html", ctx)
@@ -134,6 +143,7 @@ async def expired_page(request: Request):
     )
     return templates.TemplateResponse("expired.html", ctx)
 
+
 @router.post("/dashboard/engine")
 async def toggle_engine(request: Request, bot_running: str = Form("1")):
     user = get_current_user(request)
@@ -150,6 +160,7 @@ async def toggle_engine(request: Request, bot_running: str = Form("1")):
             running, cfg.get("risk_per_trade_pct", 0.0)
         )
     return RedirectResponse(url="/dashboard", status_code=303)
+
 
 @router.post("/dashboard/risk")
 async def save_risk(
@@ -188,6 +199,7 @@ async def save_broker(
     ctrader_client_id: str = Form(""),
     ctrader_client_secret: str = Form(""),
     ctrader_access_token: str = Form(""),
+    ctrader_refresh_token: str = Form(""),
     ctrader_account_id: str = Form(""),
     ctrader_is_live: str = Form("0"),
 ):
@@ -198,6 +210,7 @@ async def save_broker(
     cid = ctrader_client_id.replace(" ", "").strip()
     csec = ctrader_client_secret.replace(" ", "").strip()
     tok = ctrader_access_token.replace(" ", "").strip()
+    rtok = ctrader_refresh_token.replace(" ", "").strip()
     acc_clean = ctrader_account_id.replace(" ", "").strip()
     is_live = ctrader_is_live == "1"
 
@@ -212,23 +225,32 @@ async def save_broker(
             status_code=303,
         )
 
+    exp_iso = (
+        datetime.now(timezone.utc) + timedelta(seconds=2628000)
+    ).isoformat()
+    payload = {
+        "ctrader_client_id": cid,
+        "ctrader_client_secret": csec,
+        "ctrader_access_token": tok,
+        "ctrader_token_expires_at": exp_iso,
+        "ctrader_account_id": acc_clean,
+        "ctrader_is_live": is_live,
+        "ctrader_status": "PENDING",
+        "ctrader_status_msg": "Verifying credentials with cTrader...",
+    }
+    if rtok:
+        payload["ctrader_refresh_token"] = rtok
+
     cloud.update_user_settings(
         user["username"],
-        {
-            "ctrader_client_id": cid,
-            "ctrader_client_secret": csec,
-            "ctrader_access_token": tok,
-            "ctrader_account_id": acc_clean,
-            "ctrader_is_live": is_live,
-            "ctrader_status": "PENDING",
-            "ctrader_status_msg": "Verifying credentials with cTrader...",
-        },
+        payload,
         is_owner=bool(user.get("is_owner", False)),
     )
     return RedirectResponse(
         url="/dashboard?ok=Keys+saved+for+worker+check",
         status_code=303,
     )
+
 
 @router.post("/dashboard/telegram")
 async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
