@@ -13,9 +13,7 @@ from utils.input_sync import validate_strict_username
 from utils.time_zone import format_local_dt
 from utils.app_settings import get_live_plans
 
-
 router = APIRouter()
-
 
 @router.get("/", response_class=HTMLResponse)
 async def home_page(request: Request):
@@ -25,7 +23,6 @@ async def home_page(request: Request):
     ctx = get_base_context(request, "AFISBot", "AFISBot Home", None)
     ctx.update({"win_rate_label": get_home_win_rate(), "error": None, "expiry_notice": None})
     return templates.TemplateResponse("login.html", ctx)
-
 
 @router.post("/login", response_class=HTMLResponse)
 async def login_submit(request: Request, username: str = Form(...), password: str = Form(...)):
@@ -65,7 +62,6 @@ async def login_submit(request: Request, username: str = Form(...), password: st
     })
     return templates.TemplateResponse("login.html", ctx)
 
-
 @router.get("/logout")
 async def logout():
     resp = RedirectResponse(url="/", status_code=303)
@@ -92,11 +88,9 @@ def _payment_ctx(request: Request, plan: str, network: str, flash_ok: str = "", 
     })
     return ctx
 
-
 @router.get("/payment", response_class=HTMLResponse)
 async def payment_page(request: Request, plan: str = "1", network: str = NETWORKS[0]):
     return templates.TemplateResponse("payment.html", _payment_ctx(request, plan, network))
-
 
 @router.post("/payment/submit", response_class=HTMLResponse)
 async def payment_submit(
@@ -137,14 +131,13 @@ async def payment_submit(
             "payment.html",
             _payment_ctx(request, plan, network, flash_err="That email is already registered or has a pending payment. Sign in to renew."),
         )
-    
+
     cloud.client.table("afis_payments").insert({
         "email": e_clean, "desired_username": valid_u, "plan_months": months,
         "amount_usd": price_usd, "network": network, "txid": tx_clean,
     }).execute()
     log_admin_action(valid_u, "SELF_PAYMENT_SUBMITTED", valid_u, f"Submitted {30*months}-day payment | TXID: {tx_clean} | By Who: User")
     return templates.TemplateResponse("payment.html", _payment_ctx(request, plan, network, flash_ok="✅ Payment submitted! Credentials will be emailed once verified."))
-
 
 @router.get("/renew", response_class=HTMLResponse)
 async def renew_page(request: Request, plan: str = "1", network: str = NETWORKS[0], ok: str = "", err: str = ""):
@@ -157,7 +150,7 @@ async def renew_page(request: Request, plan: str = "1", network: str = NETWORKS[
     ctx.update({"title": "Renew License", "header_title": "Renew License", "user": user, "user_email": u_row.get("email", ""), "exp_display": exp_disp})
     return templates.TemplateResponse("renew.html", ctx)
 
-
+@router.post("/renew")
 @router.post("/renew/submit")
 async def renew_submit(request: Request, plan: str = Form("1"), network: str = Form(NETWORKS[0]), txid: str = Form(...)):
     user = get_current_user(request)
@@ -176,3 +169,4 @@ async def renew_submit(request: Request, plan: str = Form("1"), network: str = F
     }).execute()
     log_admin_action(user["username"], "SELF_RENEWAL_SUBMITTED", user["username"], f"Submitted {30*months}-day renewal | TXID: {tx_clean} | By Who: User")
     return RedirectResponse(url="/renew?ok=Renewal+submitted+for+verification", status_code=303)
+
