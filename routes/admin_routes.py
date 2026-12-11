@@ -197,7 +197,7 @@ async def admin_history_page(request: Request, ok: str = "", err: str = ""):
             "time_hms": format_local_dt(ts, fmt="%H:%M:%S", include_tz=True),
             "details": str(r.get("details") or "").replace("'", ""),
         })
-    ctx = get_base_context(request, "AFISBot History", "AFISBot History", user)
+    ctx = get_base_context(request, "Admin History", "Admin History", user)
     ctx.update({"license_status": "Unlimited [Lifetime]", "records": records, "flash_ok": ok, "flash_err": err})
     return templates.TemplateResponse("history_admin.html", ctx)
 
@@ -332,4 +332,3 @@ async def admin_action_execute(
         return RedirectResponse(url="/admin/history?ok=All+histories+burned", status_code=303)
 
     return RedirectResponse(url="/admin", status_code=303)
-
