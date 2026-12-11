@@ -122,6 +122,18 @@ class CTraderOpenAPIExecutor:
         else:
             self._send_now(req, client_msg_id)
 
+    def _bind_and_start_client(self) -> None:
+        host = (
+            EndPoints.PROTOBUF_LIVE_HOST
+            if self.is_live
+            else EndPoints.PROTOBUF_DEMO_HOST
+        )
+        self.client = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
+        self.client.setConnectedCallback(self._on_connected)
+        self.client.setDisconnectedCallback(self._on_disconnected)
+        self.client.setMessageReceivedCallback(self._on_message)
+        self.client.startService()
+
     def disconnect(self) -> None:
         self._reset_auth_state(clear_specs=False)
         try:
@@ -154,16 +166,14 @@ class CTraderOpenAPIExecutor:
 
     def start(self) -> bool:
         self._reset_auth_state(clear_specs=True)
-        self.client.setConnectedCallback(self._on_connected)
-        self.client.setDisconnectedCallback(self._on_disconnected)
-        self.client.setMessageReceivedCallback(self._on_message)
-
         if not reactor.running:
-            threading.Thread(target=self._run_reactor, daemon=True).start()
+            threading.Thread(
+                target=self._run_reactor, daemon=True
+            ).start()
         else:
-            reactor.callFromThread(self.client.startService)
+            reactor.callFromThread(self._bind_and_start_client)
 
-        for _ in range(30):
+        for _ in range(50):
             if (
                 self.account_authed
                 and self.authenticated
@@ -181,7 +191,7 @@ class CTraderOpenAPIExecutor:
             return True
         return self.start()
 
-    def validate_credentials(self, timeout: float = 15.0) -> dict:
+    def validate_credentials(self, timeout: float = 25.0) -> dict:
         if not self.client_id.strip() or not self.client_secret.strip():
             pf = classify_auth_error("app_auth", "MISSING_APP_KEYS")
             self.last_preflight = pf
@@ -204,14 +214,12 @@ class CTraderOpenAPIExecutor:
             }
 
         self._reset_auth_state(clear_specs=False)
-        self.client.setConnectedCallback(self._on_connected)
-        self.client.setDisconnectedCallback(self._on_disconnected)
-        self.client.setMessageReceivedCallback(self._on_message)
-
         if not reactor.running:
-            threading.Thread(target=self._run_reactor, daemon=True).start()
+            threading.Thread(
+                target=self._run_reactor, daemon=True
+            ).start()
         else:
-            reactor.callFromThread(self.client.startService)
+            reactor.callFromThread(self._bind_and_start_client)
 
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -243,13 +251,13 @@ class CTraderOpenAPIExecutor:
         return {
             "ok": False,
             "stage": stage,
-            "error": "Validation timeout",
+            "error": f"Validation timeout at {stage}",
             "wipe_token": False,
             "resolved_ctid": None,
         }
 
     def _run_reactor(self):
-        self.client.startService()
+        self._bind_and_start_client()
         if not reactor.running:
             reactor.run(installSignalHandlers=False)
 
