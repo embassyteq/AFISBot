@@ -1,5 +1,7 @@
 import logging
 import re
+import socket
+import ssl
 import threading
 import time
 import uuid
@@ -71,6 +73,7 @@ class CTraderOpenAPIExecutor:
         self.client = Client(host, EndPoints.PROTOBUF_PORT, TcpProtocol)
 
         self._lock = threading.RLock()
+        self.tcp_connected = False
         self.app_authed = False
         self.token_authed = False
         self.account_authed = False
@@ -122,6 +125,22 @@ class CTraderOpenAPIExecutor:
         else:
             self._send_now(req, client_msg_id)
 
+    def _probe_tls_endpoint(self) -> Optional[str]:
+        host = (
+            EndPoints.PROTOBUF_LIVE_HOST
+            if self.is_live
+            else EndPoints.PROTOBUF_DEMO_HOST
+        )
+        port = int(EndPoints.PROTOBUF_PORT)
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((host, port), timeout=5.0) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host):
+                    pass
+            return None
+        except Exception as e:
+            return f"TLS probe failed ({host}:{port} -> {type(e).__name__}: {e})"
+
     def _bind_and_start_client(self) -> None:
         host = (
             EndPoints.PROTOBUF_LIVE_HOST
@@ -146,6 +165,7 @@ class CTraderOpenAPIExecutor:
 
     def _reset_auth_state(self, clear_specs: bool = False) -> None:
         with self._lock:
+            self.tcp_connected = False
             self.app_authed = False
             self.token_authed = False
             self.account_authed = False
@@ -158,6 +178,8 @@ class CTraderOpenAPIExecutor:
                 self.specs.clear()
 
     def _current_auth_stage(self) -> str:
+        if not self.tcp_connected:
+            return "tls_connect"
         if not self.app_authed:
             return "app_auth"
         if not self.token_authed:
@@ -213,6 +235,16 @@ class CTraderOpenAPIExecutor:
                 "resolved_ctid": None,
             }
 
+        probe_err = self._probe_tls_endpoint()
+        if probe_err:
+            return {
+                "ok": False,
+                "stage": "tls_connect",
+                "error": probe_err,
+                "wipe_token": False,
+                "resolved_ctid": None,
+            }
+
         self._reset_auth_state(clear_specs=False)
         if not reactor.running:
             threading.Thread(
@@ -262,7 +294,9 @@ class CTraderOpenAPIExecutor:
             reactor.run(installSignalHandlers=False)
 
     def _on_connected(self, client):
-        self.last_error = None
+        with self._lock:
+            self.tcp_connected = True
+            self.last_error = None
         req = ProtoOAApplicationAuthReq()
         req.clientId = self.client_id
         req.clientSecret = self.client_secret
@@ -270,6 +304,7 @@ class CTraderOpenAPIExecutor:
 
     def _on_disconnected(self, client, reason):
         with self._lock:
+            self.tcp_connected = False
             self.app_authed = False
             self.token_authed = False
             self.account_authed = False
