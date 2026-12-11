@@ -24,7 +24,6 @@ logging.basicConfig(
     force=True,
 )
 
-
 def _is_market_weekend(now_utc: datetime) -> bool:
     return (
         (now_utc.weekday() == 4 and now_utc.hour >= 21)
@@ -32,6 +31,17 @@ def _is_market_weekend(now_utc: datetime) -> bool:
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
 
+def _update_broker_telemetry(
+    cloud: AFISCloudSync, username: str, fields: dict
+) -> None:
+    if not cloud.client:
+        return
+    try:
+        cloud.client.table("afis_users").update(fields).eq(
+            "username", username
+        ).execute()
+    except Exception as e:
+        logging.warning(f"Telemetry update warning [{username}]: {e}")
 
 def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
     accounts = []
@@ -41,16 +51,19 @@ def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
     res = (
         cloud.client.table("afis_users")
         .select("*")
-        .eq("license_active", True)
         .execute()
     )
     for row in res.data or []:
-        if not row.get("is_owner", False) and row.get("expires_at"):
-            exp = datetime.fromisoformat(
-                row["expires_at"].replace("Z", "+00:00")
-            )
-            if exp <= now_utc:
+        is_own = bool(row.get("is_owner", False))
+        if not is_own:
+            if not row.get("license_active", False):
                 continue
+            if row.get("expires_at"):
+                exp = datetime.fromisoformat(
+                    row["expires_at"].replace("Z", "+00:00")
+                )
+                if exp <= now_utc:
+                    continue
         if (
             row.get("ctrader_client_id")
             and row.get("ctrader_client_secret")
@@ -59,7 +72,6 @@ def load_active_ctrader_accounts(cloud: AFISCloudSync) -> list:
         ):
             accounts.append(row)
     return accounts
-
 
 def load_licensed_telegram_recipients(cloud: AFISCloudSync) -> list[dict]:
     recipients = []
@@ -214,7 +226,6 @@ def sync_closed_ctrader_trades(
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
 
-
 def _connect_and_verify_user(
     cloud: AFISCloudSync,
     u: dict,
@@ -251,10 +262,14 @@ def _connect_and_verify_user(
     val = ex.validate_credentials(timeout=15.0)
     if not val.get("ok"):
         ex.disconnect()
-        if val.get("wipe_token") and cloud.client:
-            cloud.client.table("afis_users").update(
-                {"ctrader_access_token": ""}
-            ).eq("username", uname).execute()
+        upd = {
+            "ctrader_status": "REJECTED",
+            "ctrader_status_msg": f"Rejected ({val.get('error')})",
+            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+        }
+        if val.get("wipe_token"):
+            upd["ctrader_access_token"] = ""
+        _update_broker_telemetry(cloud, uname, upd)
         logging.warning(
             "Preflight rejected [%s] stage=%s reason=%s wipe_token=%s",
             uname,
@@ -272,13 +287,21 @@ def _connect_and_verify_user(
             raw_acc_key,
             resolved_key,
         )
-        if cloud.client:
-            cloud.client.table("afis_users").update(
-                {"ctrader_account_id": resolved_key}
-            ).eq("username", uname).execute()
+        _update_broker_telemetry(
+            cloud, uname, {"ctrader_account_id": resolved_key}
+        )
 
     if not ex.start():
         ex.disconnect()
+        _update_broker_telemetry(
+            cloud,
+            uname,
+            {
+                "ctrader_status": "REJECTED",
+                "ctrader_status_msg": f"Symbol sync failed ({ex.last_error or 'timeout'})",
+                "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+            },
+        )
         logging.warning(
             "Bootstrap failed after auth [%s] ctid=%s reason=%s",
             uname,
@@ -291,6 +314,16 @@ def _connect_and_verify_user(
     executors[resolved_key] = ex
     guards[resolved_key] = AFISSafetyGuard(
         risk_per_trade_pct=float(user_cfg["risk_per_trade_pct"])
+    )
+    _update_broker_telemetry(
+        cloud,
+        uname,
+        {
+            "ctrader_status": "CONNECTED",
+            "ctrader_status_msg": f"Connected • cTID {resolved_key}",
+            "ctrader_equity": round(float(ex.equity), 2),
+            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+        },
     )
     logging.info("Connected ctid=%s [%s] (%s)", resolved_key, uname, val.get("id_note"))
     return resolved_key
@@ -331,10 +364,33 @@ def run_ctrader_cloud_loop():
                 if not acc_key:
                     continue
 
-                if weekend or not user_cfg.get("bot_running", True):
+                ex = executors[acc_key]
+                if weekend:
+                    _update_broker_telemetry(
+                        cloud,
+                        uname,
+                        {
+                            "ctrader_status": "CONNECTED",
+                            "ctrader_status_msg": "Connected • Market Closed (Weekend)",
+                            "ctrader_equity": round(float(ex.equity), 2),
+                            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
                     continue
 
-                ex = executors[acc_key]
+                if not user_cfg.get("bot_running", True):
+                    _update_broker_telemetry(
+                        cloud,
+                        uname,
+                        {
+                            "ctrader_status": "CONNECTED",
+                            "ctrader_status_msg": "Connected • Engine Paused",
+                            "ctrader_equity": round(float(ex.equity), 2),
+                            "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                    continue
+
                 if not ex.ensure_connected():
                     continue
 
@@ -436,6 +492,17 @@ def run_ctrader_cloud_loop():
                 if latest_prices and ex.open_positions:
                     ex.trail_breakeven_positions(latest_prices)
 
+                _update_broker_telemetry(
+                    cloud,
+                    uname,
+                    {
+                        "ctrader_status": "CONNECTED",
+                        "ctrader_status_msg": "Connected • Scanning GBPUSD & XAUUSD",
+                        "ctrader_equity": round(float(ex.equity), 2),
+                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+
             if weekend:
                 time.sleep(300)
                 continue
@@ -447,7 +514,5 @@ def run_ctrader_cloud_loop():
             logging.error(f"Worker cycle error: {loop_err}")
             time.sleep(15)
 
-
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
-
