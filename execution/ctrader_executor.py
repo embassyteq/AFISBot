@@ -13,7 +13,7 @@ from ctrader_open_api.messages.OpenApiMessages_pb2 import *
 from ctrader_open_api.messages.OpenApiModelMessages_pb2 import *
 from twisted.internet import reactor
 
-from AFISBot.execution.preflight_check import (
+from execution.preflight_check import (
     PreflightResult,
     classify_auth_error,
     classify_demo_id,
@@ -785,4 +785,3 @@ class CTraderOpenAPIExecutor:
                 "entry": res.get("entry") or entry_price or ref,
             }
         return {"ok": False, "error": res.get("error", "Order timeout")}
-
