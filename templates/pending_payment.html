@@ -6,6 +6,8 @@
 {% block content %}
 <a href="/admin" class="back-pill">← Back to Admin</a>
 
+<hr class="divider" />
+
 {% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
 {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
 {% if flash_err %}<div class="alert-err">{{ flash_err }}</div>{% endif %}
@@ -18,6 +20,7 @@
   </div>
   <button type="button" class="copy-btn" onclick="navigator.clipboard.writeText('{{ copy_pw }}');this.textContent='✅ Copied';setTimeout(()=>this.textContent='📋 Copy',1800);">📋 Copy</button>
 </div>
+<hr class="divider" />
 {% endif %}
 
 {% if pending %}
@@ -35,10 +38,13 @@
       </div>
     </div>
   </details>
+  {% if not loop.last %}<hr class="divider" />{% endif %}
   {% endfor %}
 {% else %}
 <div class="info-banner">No pending payments right now.</div>
 {% endif %}
+
+<hr class="divider" />
 
 <div class="modal-backdrop" id="pinModal">
   <div class="modal-box">
