@@ -3,6 +3,7 @@ import logging
 import sys
 import time
 from dataclasses import dataclass, asdict
+from datetime import datetime, timezone
 from typing import Dict, Optional
 
 from ctrader_open_api.messages.OpenApiMessages_pb2 import (
@@ -300,9 +301,14 @@ class LiveExecutionVerifier:
         final_sl = round(float(sl_tp_check.get("sl") or sl_clean), spec.digits)
         final_tp = round(float(sl_tp_check.get("tp") or tp_clean), spec.digits)
 
+        risk_dist = abs(final_entry - final_sl)
+        reward_dist = abs(final_tp - final_entry)
+        actual_rr = round(reward_dist / risk_dist, 2) if risk_dist > 0 else round(float(rr_ratio), 2)
+
         if self.cloud and username:
             self.cloud.log_trade(
                 {
+                    "created_at": datetime.now(timezone.utc).isoformat(),
                     "username": username,
                     "ticket": ticket,
                     "symbol": symbol,
@@ -311,7 +317,7 @@ class LiveExecutionVerifier:
                     "entry_price": final_entry,
                     "stop_loss": final_sl,
                     "take_profit": final_tp,
-                    "rr_ratio": rr_ratio,
+                    "rr_ratio": actual_rr,
                     "ai_win_prob": ai_win_prob,
                     "status": "OPEN",
                 }
@@ -431,3 +437,4 @@ def _cli_main() -> None:
 
 if __name__ == "__main__":
     _cli_main()
+
