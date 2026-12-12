@@ -4,12 +4,13 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 
-from routes.shared import get_base_context, get_current_user, log_admin_action, templates
+from routes.shared import cloud, get_base_context, get_current_user, log_admin_action, templates
 from utils.admin_mailer import list_license_users, send_license_email_batch
 from utils.app_settings import get_billing_settings, save_plan_prices, save_plan_tags
 from utils.sec_pay_sms import get_secret
 
 router = APIRouter()
+
 
 def _require_owner(request: Request) -> dict | None:
     user = get_current_user(request)
@@ -17,9 +18,11 @@ def _require_owner(request: Request) -> dict | None:
         return None
     return user
 
+
 def _valid_pin(admin_pin: str) -> bool:
     real_pin = get_secret("ADMIN_PIN").replace(" ", "")
     return bool(real_pin and admin_pin.replace(" ", "") == real_pin)
+
 
 @router.get("/admin/settings")
 async def settings_page(request: Request, msg: str = "", plan: str = "1", section: str = ""):
@@ -45,6 +48,7 @@ async def settings_page(request: Request, msg: str = "", plan: str = "1", sectio
     except Exception:
         traceback.print_exc()
         return PlainTextResponse("Settings error — check web logs", status_code=500)
+
 
 @router.post("/admin/settings/billing")
 async def update_billing(
@@ -86,6 +90,7 @@ async def update_writeup(
     log_admin_action(user["username"], "UPDATED_PLAN_WRITEUP", "system", f"{key}m=[{updated_tags[key]}]")
     return RedirectResponse(f"/admin/settings?plan={key}&section=writeup&msg=Plan+write-up+saved#sec-writeup", status_code=303)
 
+
 @router.post("/admin/settings/email")
 async def email_users(
     request: Request,
@@ -124,3 +129,23 @@ async def email_users(
     else:
         status_msg = f"⚠️ Mail failed: {err or 'Check email settings'}"
     return RedirectResponse(f"/admin/settings?section=email&msg={quote_plus(status_msg)}#sec-email", status_code=303)
+
+
+@router.post("/admin/settings/clear-chat")
+async def clear_all_chat(
+    request: Request,
+    admin_pin: str = Form(...),
+):
+    user = _require_owner(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    if not _valid_pin(admin_pin):
+        return RedirectResponse("/admin/settings?section=chat&msg=Invalid+Admin+PIN#sec-chat", status_code=303)
+    if not cloud.client:
+        return RedirectResponse("/admin/settings?section=chat&msg=Database+unavailable#sec-chat", status_code=303)
+    try:
+        cloud.client.table("afis_support_chat").delete().gte("id", 0).execute()
+        log_admin_action(user["username"], "CLEARED_ALL_CHAT", "system", "Deleted all support chat messages")
+        return RedirectResponse("/admin/settings?section=chat&msg=✅+All+chat+messages+cleared#sec-chat", status_code=303)
+    except Exception as exc:
+        return RedirectResponse(f"/admin/settings?section=chat&msg={quote_plus('⚠️ Clear failed: ' + str(exc))}#sec-chat", status_code=303)
