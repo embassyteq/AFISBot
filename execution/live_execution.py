@@ -304,11 +304,12 @@ class LiveExecutionVerifier:
         risk_dist = abs(final_entry - final_sl)
         reward_dist = abs(final_tp - final_entry)
         actual_rr = round(reward_dist / risk_dist, 2) if risk_dist > 0 else round(float(rr_ratio), 2)
+        opened_iso = order_res.get("open_iso") or datetime.now(timezone.utc).isoformat()
 
         if self.cloud and username:
             self.cloud.log_trade(
                 {
-                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "created_at": opened_iso,
                     "username": username,
                     "ticket": ticket,
                     "symbol": symbol,
@@ -437,4 +438,3 @@ def _cli_main() -> None:
 
 if __name__ == "__main__":
     _cli_main()
-
