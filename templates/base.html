@@ -25,6 +25,13 @@
     -webkit-text-size-adjust: 100% !important;
     text-size-adjust: 100% !important;
   }
+  html.overlay-scroll-lock,
+  body.overlay-scroll-lock,
+  body.drawer-open {
+    overflow: hidden !important;
+    overflow-y: hidden !important;
+    overscroll-behavior: none !important;
+  }
   *, *::before, *::after {
     touch-action: pan-x pan-y !important;
     scrollbar-width: none !important;
@@ -74,9 +81,9 @@
   <script src="/static/js/app.js?v=2" defer></script>
   <script src="/static/js/chat_widget.js?v=1" defer></script>
 
-<script>
+  <script>
 (function () {
-  var POPUP_SEL = ".modal, .popup, .dialog-backdrop, [data-modal], [role='dialog']";
+  var POPUP_SEL = ".modal, .popup, .dialog-backdrop, .modal-backdrop, .afis-chat-overlay, [data-modal], [role='dialog']";
   var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
   var OPEN_CLS = ["open", "show", "active", "is-open"];
   var lastTap = 0;
@@ -87,11 +94,29 @@
     return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
   }
 
+  function syncOverlayScrollLock() {
+    if (!document.body || !document.documentElement) return;
+    var locked = document.body.classList.contains("drawer-open");
+    if (!locked) {
+      var overlays = document.querySelectorAll(
+        ".afis-chat-overlay.open, .modal-backdrop.open, .modal.open, .modal.show, .popup.open, .popup.show, .dialog-backdrop.open, [data-modal].open, dialog[open]"
+      );
+      for (var i = 0; i < overlays.length; i++) {
+        if (isVisible(overlays[i]) || overlays[i].open) {
+          locked = true;
+          break;
+        }
+      }
+    }
+    document.documentElement.classList.toggle("overlay-scroll-lock", locked);
+    document.body.classList.toggle("overlay-scroll-lock", locked);
+  }
+
   function closePopup(el) {
     if (!el) return;
-    if (el.tagName === "DIALOG" && el.open && el.close) { el.close(); return; }
+    if (el.tagName === "DIALOG" && el.open && el.close) { el.close(); syncOverlayScrollLock(); return; }
     var closeBtn = el.querySelector(CLOSE_SEL);
-    if (closeBtn) { closeBtn.click(); return; }
+    if (closeBtn) { closeBtn.click(); syncOverlayScrollLock(); return; }
     if (/\b(open|show|active|is-open)\b/.test(el.className || "")) {
       OPEN_CLS.forEach(function (c) { el.classList.remove(c); });
       el.style.removeProperty("display");
@@ -101,6 +126,7 @@
       el.hidden = true;
     }
     el.setAttribute("aria-hidden", "true");
+    syncOverlayScrollLock();
   }
 
   function isOutsideDialog(el, e) {
@@ -145,6 +171,7 @@
       document.body.appendChild(g);
     }
     document.body.classList.toggle("desktop-blocked", !isPhone());
+    syncOverlayScrollLock();
   }
 
   document.addEventListener("click", function (e) {
@@ -157,10 +184,11 @@
     document.querySelectorAll("details[open]").forEach(function (d) {
       if (!d.contains(t)) d.removeAttribute("open");
     });
-    if (t.closest(CLOSE_SEL)) return;
+    if (t.closest(CLOSE_SEL)) { setTimeout(syncOverlayScrollLock, 0); return; }
     var backdrop = findBackdrop(t);
     if (backdrop && isVisible(backdrop)) { closePopup(backdrop); return; }
-    if (isOutsideDialog(t, e)) t.close();
+    if (isOutsideDialog(t, e)) { t.close(); syncOverlayScrollLock(); }
+    setTimeout(syncOverlayScrollLock, 0);
   });
 
   document.addEventListener("keydown", function (e) {
@@ -168,6 +196,7 @@
     document.querySelectorAll(POPUP_SEL + ", dialog[open]").forEach(function (el) {
       if (isVisible(el) || el.open) closePopup(el);
     });
+    syncOverlayScrollLock();
   });
 
   document.addEventListener("contextmenu", function (e) {
@@ -185,7 +214,14 @@
     if (e.touches.length > 1) e.preventDefault();
   }, { passive: false, capture: true });
   document.addEventListener("touchmove", function (e) {
-    if (e.touches.length > 1 || (typeof e.scale === "number" && e.scale !== 1)) e.preventDefault();
+    if (e.touches.length > 1 || (typeof e.scale === "number" && e.scale !== 1)) {
+      e.preventDefault();
+      return;
+    }
+    if (document.body && document.body.classList.contains("overlay-scroll-lock")) {
+      var scrollable = e.target && e.target.closest && e.target.closest(".afis-chat-body, .drawer-panel, .modal-box, dialog");
+      if (!scrollable) e.preventDefault();
+    }
   }, { passive: false, capture: true });
   document.addEventListener("touchend", function (e) {
     var now = Date.now();
@@ -193,8 +229,16 @@
     lastTap = now;
   }, { passive: false, capture: true });
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", syncGate);
-  else syncGate();
+  function bootObservers() {
+    syncGate();
+    if (window.MutationObserver && document.body) {
+      var mo = new MutationObserver(syncOverlayScrollLock);
+      mo.observe(document.body, { attributes: true, subtree: true, attributeFilter: ["class", "open", "style", "hidden"] });
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootObservers);
+  else bootObservers();
   window.addEventListener("resize", syncGate);
   window.addEventListener("orientationchange", syncGate);
 })();
@@ -202,7 +246,7 @@
   
 </head>
 
-<body>
+  <body>
   <div class="topbar">
     <div class="nav-left">
       {% if user %}
@@ -315,4 +359,3 @@
   {% include "partials/chat_widget.html" %}
 </body>
 </html>
-
