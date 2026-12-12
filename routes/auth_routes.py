@@ -152,11 +152,8 @@ async def forgot_password_send(request: Request, identifier: str = Form(...)):
     col = "email" if "@" in ident else "username"
     rows = cloud.client.table("afis_users").select("username, email, is_owner, telegram_chat_id").eq(col, ident).execute().data or []
     rec = next(iter(rows), None)
-    if not rec:
-        ctx.update({"step": "request", "flash_ok": "", "flash_err": "No account found with that username or email."})
-        return templates.TemplateResponse("forgot_password.html", ctx)
-    if rec.get("is_owner"):
-        ctx.update({"step": "request", "flash_ok": "", "flash_err": "Owner password is managed in Railway Variables (ADMIN_PASS)."})
+    if not rec or rec.get("is_owner"):
+        ctx.update({"step": "request", "flash_ok": "", "flash_err": "Invalid username or email."})
         return templates.TemplateResponse("forgot_password.html", ctx)
 
     uname = str(rec["username"]).strip().lower()
