@@ -36,9 +36,10 @@
     msgs.forEach(function (m) {
       var isMine = (myRole === "admin" && m.sender_role === "admin") || (myRole !== "admin" && m.sender_role !== "admin");
       var cls = isMine ? "mine" : "theirs";
+      var senderLabel = m.sender_role === "admin" ? "Admin" : m.sender_name;
       html +=
         '<div class="afis-msg-row ' + cls + '">' +
-          '<div class="afis-msg-meta">' + esc(m.sender_name) + '</div>' +
+          '<div class="afis-msg-meta">' + esc(senderLabel) + '</div>' +
           '<div class="afis-msg-bubble">' + esc(m.message) + '</div>' +
         '</div>';
     });
@@ -148,4 +149,3 @@
       .catch(function () {});
   });
 })();
-
