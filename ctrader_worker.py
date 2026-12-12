@@ -136,6 +136,23 @@ def scan_public_market_signals(
         except Exception as e:
             logging.warning(f"Public scanner warning ({sym}): {e}")
 
+def _compute_realized_rr(row: dict, net_pnl: float) -> float | None:
+    try:
+        entry = float(row.get("entry_price") or 0.0)
+        sl = float(row.get("stop_loss") or 0.0)
+        lots = float(row.get("lots") or 0.0)
+        sym = str(row.get("symbol") or "").upper()
+        stop_dist = abs(entry - sl)
+        if stop_dist <= 0 or lots <= 0:
+            return None
+        contract_size = 100.0 if "XAU" in sym else 100000.0
+        risk_usd = stop_dist * lots * contract_size
+        if risk_usd <= 0:
+            return None
+        return round(net_pnl / risk_usd, 2)
+    except Exception:
+        return None
+
 def sync_closed_ctrader_trades(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
@@ -148,7 +165,7 @@ def sync_closed_ctrader_trades(
     try:
         res = (
             cloud.client.table("afis_trades")
-            .select("id,ticket,username,symbol,direction")
+            .select("id,ticket,username,symbol,direction,lots,entry_price,stop_loss,take_profit")
             .eq("status", "OPEN")
             .execute()
         )
@@ -161,8 +178,11 @@ def sync_closed_ctrader_trades(
                 t_int = int(ticket)
                 if t_int in pnl_map:
                     net_pnl = round(float(pnl_map.pop(t_int)), 2)
-                    status = "WIN" if net_pnl > 0 else "LOSS"
+                    status = "WIN" if net_pnl > 0 else ("LOSS" if net_pnl < 0 else "BE")
                     upd = {"status": status, "pnl": net_pnl}
+                    realized_rr = _compute_realized_rr(row, net_pnl)
+                    if realized_rr is not None:
+                        upd["rr_ratio"] = realized_rr
                 else:
                     net_pnl = None
                     status = "CLOSED"
@@ -256,3 +276,4 @@ def run_ctrader_cloud_loop():
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
+
