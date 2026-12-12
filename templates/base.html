@@ -8,6 +8,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
+  <link rel="stylesheet" href="/static/css/style.css?v=2" />
   {% if user %}
   <link rel="stylesheet" href="/static/css/sidebar.css?v=2" />
   {% endif %}
@@ -71,7 +72,7 @@
   <script src="/static/js/theme.js?v=2" defer></script>
   <script src="/static/js/app.js?v=2" defer></script>
 
-<script>
+  <script>
 (function () {
   var POPUP_SEL = ".modal, .popup, .dialog-backdrop, [data-modal], [role='dialog']";
   var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
@@ -133,7 +134,7 @@
     if (s && s.rangeCount) s.removeAllRanges();
   }
 
-    function syncGate() {
+  function syncGate() {
     if (!document.body) return;
     if (!document.getElementById("mobile-only-gate")) {
       var g = document.createElement("div");
@@ -198,8 +199,8 @@
 </script>
   
 </head>
-  
-<body>
+
+  <body>
   <div class="topbar">
     <div class="nav-left">
       {% if user %}
@@ -215,7 +216,7 @@
     <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
   </div>
 
-    {% if user %}
+  {% if user %}
   {% set is_expired_lic = "Expired" in (license_status or "") %}
   {% set display_email = (profile.email if profile and profile.email else (user.email if user.email else (support_email if user.is_owner else "Not set"))) %}
   <div class="drawer-backdrop" id="drawerBackdrop" onclick="document.body.classList.remove('drawer-open')"></div>
