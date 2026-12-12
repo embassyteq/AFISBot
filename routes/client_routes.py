@@ -223,127 +223,246 @@ async def dashboard_page(
     )
     return templates.TemplateResponse("dashboard.html", ctx)
 
-<hr class="divider" />
+@router.get("/expired", response_class=HTMLResponse)
+async def expired_page(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    profile, _, lic_status, _ = _get_profile_and_status(user)
+    exp_str = (
+        format_local_dt(profile["expires_at"])
+        if profile.get("expires_at")
+        else ""
+    )
+    ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
+    ctx.update(
+        {
+            "win_rate_label": get_home_win_rate(),
+            "exp_str": exp_str,
+            "license_status": lic_status,
+        }
+    )
+    return templates.TemplateResponse("expired.html", ctx)
 
-<h2 class="sec-title">📡 Live Trade Journal</h2>
-{% if user.is_owner %}
-<a href="/dashboard?all={{ '0' if show_all else '1' }}" class="toggle-row">
-  <span class="toggle-pill {{ 'on' if show_all else '' }}"></span>
-  <span>Show All Users' Trades [AFISBot Admin View]</span>
-</a>
-{% endif %}
+@router.post("/dashboard/engine")
+async def toggle_engine(request: Request, bot_running: str = Form("1")):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    running = bot_running == "1"
+    is_own = bool(user.get("is_owner", False))
+    cfg = cloud.get_user_settings(user["username"])
+    cloud.update_user_settings(
+        user["username"], {"bot_running": running}, is_owner=is_own
+    )
+    if is_own:
+        cloud.update_control_state(
+            running, cfg.get("risk_per_trade_pct", 0.0)
+        )
+    return _dash_redirect(
+        section="engine",
+        ok="Engine started" if running else "Engine paused",
+    )
 
-{% if trades %}
-<div class="table-scroll">
-  <table class="bt-table">
-    <thead>
-      <tr>
-        <th>Date</th>
-        {% if user.is_owner %}<th>Account</th>{% endif %}
-        <th>Pair</th>
-        <th>Side</th>
-        <th>Entry</th>
-        <th>SL</th>
-        <th>TP</th>
-        <th>R:R</th>
-        <th>AI Shadow</th>
-        <th>Result</th>
-        <th>P&amp;L</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for t in trades %}
-      <tr>
-        <td>{{ t.date_str }}</td>
-        {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
-        <td><strong>{{ t.symbol }}</strong></td>
-        <td>{{ t.direction }}</td>
-        <td>{{ t.entry_price }}</td>
-        <td>{{ t.stop_loss }}</td>
-        <td>{{ t.take_profit }}</td>
-        <td>{{ t.rr_display }}</td>
-        <td>{{ t.ai_str }}</td>
-        <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
-        <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% else %}
-<div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>
-{% endif %}
+@router.post("/dashboard/risk")
+async def save_risk(
+    request: Request,
+    risk_per_trade_pct: float = Form(0.0),
+    min_rr: float = Form(2.0),
+    max_daily_trades: int = Form(0),
+    max_open_trades: int = Form(0),
+    daily_loss_limit_pct: float = Form(0.0),
+):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    is_own = bool(user.get("is_owner", False))
+    cfg = cloud.get_user_settings(user["username"])
+    new_cfg = {
+        "bot_running": cfg.get("bot_running", True),
+        "risk_per_trade_pct": max(0.0, min(50.0, float(risk_per_trade_pct))),
+        "min_rr": max(0.0, min(5.0, float(min_rr))),
+        "max_daily_trades": max(0, min(5, int(max_daily_trades))),
+        "max_open_trades": max(0, min(5, int(max_open_trades))),
+        "daily_loss_limit_pct": max(
+            0.0, min(100.0, float(daily_loss_limit_pct))
+        ),
+    }
+    cloud.update_user_settings(user["username"], new_cfg, is_owner=is_own)
+    if is_own:
+        cloud.update_control_state(
+            new_cfg["bot_running"], new_cfg["risk_per_trade_pct"]
+        )
+    return _dash_redirect(section="risk", ok="Risk settings updated")
 
-<hr class="divider" />
+@router.post("/dashboard/broker")
+async def save_broker(
+    request: Request,
+    ctrader_client_id: str = Form(""),
+    ctrader_client_secret: str = Form(""),
+    ctrader_access_token: str = Form(""),
+    ctrader_refresh_token: str = Form(""),
+    ctrader_account_id: str = Form(""),
+    ctrader_is_live: str = Form("0"),
+):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
 
-<div class="modal-backdrop" id="riskModal">
-  <div class="modal-box">
-    <div class="row-between" style="margin-bottom: 12px;">
-      <strong>⚙️ Edit Risk Settings</strong>
-      <button type="button" class="icon-btn" onclick="document.getElementById('riskModal').classList.remove('open');">✕</button>
-    </div>
-    <form method="post" action="/dashboard/risk">
-      <label class="field-label">Risk Per Trade [%] [50% Max]</label>
-      <input type="number" step="0.1" name="risk_per_trade_pct" value="{{ cfg.risk_per_trade_pct }}" required />
+    cid = ctrader_client_id.replace(" ", "").strip()
+    csec = ctrader_client_secret.replace(" ", "").strip()
+    tok = ctrader_access_token.replace(" ", "").strip()
+    rtok = ctrader_refresh_token.replace(" ", "").strip()
+    acc_clean = ctrader_account_id.replace(" ", "").strip()
+    is_live = ctrader_is_live == "1"
 
-      <label class="field-label">Risk/Reward [1:5 Max]</label>
-      <input type="number" step="0.1" name="min_rr" value="{{ cfg.min_rr }}" required />
+    if not cid or not csec or not tok or not acc_clean:
+        return _dash_redirect(section="broker", warn="Fill in all cTrader fields")
+    if not acc_clean.isdigit():
+        return _dash_redirect(section="broker", warn="Account ID must be numeric")
 
-      <label class="field-label">Max Trades / Day [5 Max]</label>
-      <input type="number" name="max_daily_trades" value="{{ cfg.max_daily_trades }}" required />
+    exp_iso = (
+        datetime.now(timezone.utc) + timedelta(seconds=2628000)
+    ).isoformat()
+    payload = {
+        "ctrader_client_id": cid,
+        "ctrader_client_secret": csec,
+        "ctrader_access_token": tok,
+        "ctrader_token_expires_at": exp_iso,
+        "ctrader_account_id": acc_clean,
+        "ctrader_is_live": is_live,
+        "ctrader_status": "PENDING",
+        "ctrader_status_msg": "Verifying credentials with cTrader...",
+    }
+    if rtok:
+        payload["ctrader_refresh_token"] = rtok
 
-      <label class="field-label">Max Open Trades [5 Max]</label>
-      <input type="number" name="max_open_trades" value="{{ cfg.max_open_trades }}" required />
+    cloud.update_user_settings(
+        user["username"],
+        payload,
+        is_owner=bool(user.get("is_owner", False)),
+    )
+    return _dash_redirect(section="broker", ok="Keys saved for worker check")
 
-      <label class="field-label">Daily Loss Limit [%] [100% Max]</label>
-      <input type="number" step="0.5" name="daily_loss_limit_pct" value="{{ cfg.daily_loss_limit_pct }}" required />
+@router.post("/dashboard/telegram")
+async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    cloud.update_user_settings(
+        user["username"],
+        {"telegram_chat_id": telegram_chat_id.replace(" ", "").strip()},
+        is_owner=bool(user.get("is_owner", False)),
+    )
+    return _dash_redirect(section="engine", ok="Telegram Chat ID saved")
 
-      <button type="submit" class="btn-primary">💾 Save Risk Settings</button>
-    </form>
-  </div>
-</div>
+@router.post("/dashboard/scan", response_class=HTMLResponse)
+async def run_scanner(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    cfg = cloud.get_user_settings(user["username"])
+    raw_rr = float(cfg.get("min_rr") or 0)
+    raw_risk = float(cfg.get("risk_per_trade_pct") or 0)
+    scan_rr = raw_rr if raw_rr >= 2.0 else 2.0
+    scan_risk = raw_risk if raw_risk > 0 else 1.0
 
-<div class="modal-backdrop" id="brokerModal">
-  <div class="modal-box">
-    <div class="row-between" style="margin-bottom: 12px;">
-      <strong>🔗 Edit Broker's Settings</strong>
-      <button type="button" class="icon-btn" onclick="document.getElementById('brokerModal').classList.remove('open');">✕</button>
-    </div>
-    <form method="post" action="/dashboard/broker">
-      <label class="field-label">cTrader Client ID</label>
-      <input type="text" name="ctrader_client_id" value="{{ profile.ctrader_client_id or '' }}" />
+    user_zi = get_user_timezone()
+    ai_shadow = AFISShadowClassifier()
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    pairs_out, qualified = [], []
 
-      <label class="field-label">cTrader Client Secret</label>
-      <input type="password" name="ctrader_client_secret" value="{{ profile.ctrader_client_secret or '' }}" />
+    for sym, (tick, d) in {
+        "GBPUSD": ("GBPUSD=X", 5),
+        "XAUUSD": ("GC=F", 2),
+    }.items():
+        r5 = yf.download(
+            tick, period="59d", interval="5m", auto_adjust=True, progress=False
+        )
+        r1 = yf.download(
+            tick, period="730d", interval="1h", auto_adjust=True, progress=False
+        )
+        if isinstance(r5.columns, pd.MultiIndex):
+            r5.columns = r5.columns.get_level_values(0)
+        if isinstance(r1.columns, pd.MultiIndex):
+            r1.columns = r1.columns.get_level_values(0)
+        cols = ["open", "high", "low", "close"]
+        ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
+        m5 = r5.rename(columns=ren)[cols].dropna()
+        h1 = r1.rename(columns=ren)[cols].dropna()
+        m15 = m5.resample("15min").agg(agg).dropna()
+        h4 = h1.resample("4h").agg(agg).dropna()
 
-      <label class="field-label">Account Access Token</label>
-      <input type="password" name="ctrader_access_token" value="{{ profile.ctrader_access_token or '' }}" />
+        ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr)
+        rr_in = ev["signal"]["rr"] if ev["signal"] else scan_rr
+        ai_p = ai_shadow.score_setup(m15, h1, h4, rr_in)["ai_win_prob"]
+        t_df, bal = run_mobile_backtest(m5, m15, h1, h4, scan_risk, scan_rr)
+        net = round(bal - 10000.0, 2)
+        wr = (
+            round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1)
+            if not t_df.empty
+            else 0.0
+        )
 
-      <label class="field-label">Refresh Token [Optional • Auto-Renews Every 30d]</label>
-      <input type="password" name="ctrader_refresh_token" value="{{ profile.ctrader_refresh_token or '' }}" />
+        bt_rows = []
+        if not t_df.empty:
+            df_fmt = t_df.copy()
+            if "entry_time" in df_fmt.columns:
+                et = pd.to_datetime(
+                    df_fmt["entry_time"], utc=True, errors="coerce"
+                )
+                df_fmt["entry_time"] = (
+                    et.dt.tz_convert(user_zi)
+                    .dt.strftime("%Y-%m-%d %H:%M %Z")
+                    .fillna(df_fmt["entry_time"].astype(str))
+                )
+            for _, row in df_fmt.iterrows():
+                pnl_val = float(row.get("pnl", 0))
+                bt_rows.append(
+                    {
+                        "entry_time": str(row.get("entry_time", "")),
+                        "direction": str(row.get("direction", "")),
+                        "entry": f"{float(row.get('entry', 0)):.{d}f}",
+                        "sl": f"{float(row.get('sl', 0)):.{d}f}",
+                        "tp": f"{float(row.get('tp', 0)):.{d}f}",
+                        "rr": str(row.get("rr", "")),
+                        "result": str(row.get("result", "")),
+                        "pnl": f"{pnl_val:+,.2f}",
+                        "is_win": pnl_val > 0,
+                        "is_loss": pnl_val < 0,
+                    }
+                )
 
-      <label class="field-label">cTrader Account ID [Numeric]</label>
-      <input type="text" name="ctrader_account_id" value="{{ profile.ctrader_account_id or '' }}" />
+        pairs_out.append(
+            {
+                "sym": sym,
+                "price": f"{m5['close'].iloc[-1]:.{d}f}",
+                "h4": ev["h4"],
+                "h1": ev["h1"],
+                "stage": ev["stage"],
+                "ai_prob": ai_p,
+                "bt_count": len(t_df),
+                "bt_net": f"{net:,.2f}",
+                "bt_wr": wr,
+                "bt_rows": bt_rows,
+            }
+        )
+        if ev["signal"]:
+            s = ev["signal"]
+            qualified.append(
+                {
+                    "sym": sym,
+                    "direction": s["direction"],
+                    "rr": s["rr"],
+                    "ai_prob": ai_p,
+                    "entry": f"{s['entry']:.{d}f}",
+                    "sl": f"{s['sl']:.{d}f}",
+                    "tp": f"{s['tp']:.{d}f}",
+                }
+            )
 
-      <label class="field-label">Account Environment</label>
-      <select name="ctrader_is_live">
-        <option value="0" {% if not profile.ctrader_is_live %}selected{% endif %}>Demo Account</option>
-        <option value="1" {% if profile.ctrader_is_live %}selected{% endif %}>Live Account</option>
-      </select>
-
-      <button type="submit" class="btn-primary">💾 Save Broker Connection</button>
-    </form>
-  </div>
-</div>
-
-<script>
-(function () {
-  var sec = "{{ flash_section or '' }}";
-  if (sec) {
-    var target = document.getElementById("sec-" + sec);
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-})();
-</script>
-{% endblock %}
+    best = max(qualified, key=lambda x: x["rr"]) if qualified else None
+    return await dashboard_page(
+        request, section="scan", scan_data={"best": best, "pairs": pairs_out}
+    )
 
