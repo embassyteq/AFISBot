@@ -9,6 +9,7 @@
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
   <link rel="stylesheet" href="/static/css/home.css?v=2" />
+  <link rel="stylesheet" href="/static/css/chat_widget.css?v=1" />
   {% if user %}
   <link rel="stylesheet" href="/static/css/sidebar.css?v=2" />
   {% endif %}
@@ -71,6 +72,7 @@
 
   <script src="/static/js/theme.js?v=2" defer></script>
   <script src="/static/js/app.js?v=2" defer></script>
+  <script src="/static/js/chat_widget.js?v=1" defer></script>
 
 <script>
 (function () {
@@ -309,6 +311,8 @@
       </div>
     </details>
   </main>
+
+  {% include "partials/chat_widget.html" %}
 </body>
 </html>
 
