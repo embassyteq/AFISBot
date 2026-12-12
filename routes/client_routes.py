@@ -92,7 +92,47 @@ async def dashboard_page(
         limit=50 if show_all else 25,
         username=None if show_all else user["username"],
     )
-    trades = df.to_dict(orient="records") if not df.empty else []
+    user_zi = get_user_timezone()
+    trades = []
+    if not df.empty:
+        for row in df.to_dict(orient="records"):
+            raw_ts = (
+                row.get("created_at")
+                or row.get("opened_at")
+                or row.get("entry_time")
+                or row.get("timestamp")
+            )
+            date_str = "-"
+            if raw_ts:
+                ts_parsed = pd.to_datetime(raw_ts, utc=True, errors="coerce")
+                if pd.notna(ts_parsed):
+                    date_str = ts_parsed.tz_convert(user_zi).strftime("%Y-%m-%d %H:%M %Z")
+                else:
+                    date_str = str(raw_ts)
+
+            status_up = str(row.get("status") or "").upper()
+            pnl_raw = row.get("pnl")
+            pnl_val = float(pnl_raw) if pnl_raw is not None and str(pnl_raw).strip() != "" else None
+            is_win = status_up == "WIN" or (pnl_val is not None and pnl_val > 0)
+            is_loss = status_up == "LOSS" or (pnl_val is not None and pnl_val < 0)
+            ai_raw = row.get("ai_win_prob")
+            ai_str = f"{ai_raw}%" if ai_raw is not None and str(ai_raw).strip() != "" else "0%"
+
+            trades.append({
+                "date_str": date_str,
+                "username": str(row.get("username") or "-"),
+                "symbol": str(row.get("symbol") or "-"),
+                "direction": str(row.get("direction") or "-"),
+                "entry_price": row.get("entry_price") if row.get("entry_price") is not None else "-",
+                "stop_loss": row.get("stop_loss") if row.get("stop_loss") is not None else "-",
+                "take_profit": row.get("take_profit") if row.get("take_profit") is not None else "-",
+                "rr_ratio": row.get("rr_ratio") if row.get("rr_ratio") is not None else "-",
+                "ai_str": ai_str,
+                "status": status_up or "-",
+                "pnl_fmt": f"${pnl_val:+,.2f}" if pnl_val is not None else "-",
+                "is_win": is_win,
+                "is_loss": is_loss,
+            })
 
     raw_scan = profile.get("ctrader_last_scan")
     last_scan_local = (
