@@ -18,7 +18,7 @@ def _resolve_actor(request: Request, body_guest_id: str = "") -> tuple[str, str,
     if user and user.get("username"):
         uname = str(user["username"]).strip().lower()
         if bool(user.get("is_owner", False)):
-            return "admin", uname, uname
+            return "admin", "Admin", uname
         return "user", uname, f"user:{uname}"
     gid = _clean_guest_id(body_guest_id or request.query_params.get("guest_id", ""))
     if not gid:
@@ -78,7 +78,7 @@ async def chat_state(request: Request, thread_id: str = "", guest_id: str = ""):
             return JSONResponse({
                 "ok": True,
                 "role": "admin",
-                "label": label,
+                "label": "Admin",
                 "threads": threads,
                 "active_thread": active_tid,
                 "messages": msgs,
@@ -130,7 +130,7 @@ async def chat_send(request: Request):
         if not target_thread:
             return JSONResponse({"ok": False, "error": "Select a user or guest thread first."}, status_code=400)
         tid = target_thread
-        sender_name = f"Admin ({label})"
+        sender_name = "Admin"
     else:
         if not actor_thread:
             return JSONResponse({"ok": False, "error": "Missing guest session."}, status_code=400)
