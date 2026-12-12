@@ -100,6 +100,7 @@
   {% endif %}
 </div>
 
+
 <hr class="divider" />
 
 <div id="sec-scan">
@@ -175,6 +176,7 @@
   {% endif %}
 </div>
 
+
 <hr class="divider" />
 
 <h2 class="sec-title">📡 Live Trade Journal</h2>
@@ -213,7 +215,7 @@
         <td>{{ t.entry_price }}</td>
         <td>{{ t.stop_loss }}</td>
         <td>{{ t.take_profit }}</td>
-        <td>1:{{ t.rr_ratio }}</td>
+        <td>{{ t.rr_display }}</td>
         <td>{{ t.ai_str }}</td>
         <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
         <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
@@ -298,4 +300,5 @@
 })();
 </script>
 {% endblock %}
+
 
