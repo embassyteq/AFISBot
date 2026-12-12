@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import pandas as pd
@@ -108,6 +109,9 @@ class CTraderOpenAPIExecutor:
 
         self.open_positions: List[dict] = []
         self.closed_pnl_by_position: Dict[int, float] = {}
+        self.closed_ts_by_position: Dict[int, str] = {}
+        self._deals_evt: Optional[threading.Event] = None
+        self._deals_by_position: Dict[int, dict] = {}
         self._bar_events: Dict[str, threading.Event] = {}
         self._bar_results: Dict[str, pd.DataFrame] = {}
         self._pending_orders: Dict[str, threading.Event] = {}
@@ -722,6 +726,15 @@ class CTraderOpenAPIExecutor:
             self._order_results[target] = result
             self._pending_orders[target].set()
 
+    @staticmethod
+    def _ms_to_iso(ts_ms: int) -> Optional[str]:
+        if not ts_ms or int(ts_ms) <= 0:
+            return None
+        try:
+            return datetime.fromtimestamp(int(ts_ms) / 1000.0, tz=timezone.utc).isoformat()
+        except Exception:
+            return None
+
     def _handle_trade_and_bars(self, payload, msg_id: str) -> None:
         if isinstance(payload, ProtoOAReconcileRes):
             positions = []
@@ -737,6 +750,7 @@ class CTraderOpenAPIExecutor:
                         if p.tradeData.tradeSide == ProtoOATradeSide.BUY
                         else "SELL"
                     )
+                    open_ms = int(getattr(p.tradeData, "openTimestamp", 0) or 0)
                     positions.append(
                         {
                             "ticket": int(p.positionId),
@@ -745,18 +759,23 @@ class CTraderOpenAPIExecutor:
                             "entry": float(getattr(p, "price", 0.0)),
                             "sl": float(getattr(p, "stopLoss", 0.0)),
                             "tp": float(getattr(p, "takeProfit", 0.0)),
+                            "open_iso": self._ms_to_iso(open_ms),
                         }
                     )
                 self.open_positions = positions
 
         elif isinstance(payload, ProtoOAExecutionEvent):
             if payload.HasField("position"):
+                open_ms = 0
+                if payload.position.HasField("tradeData"):
+                    open_ms = int(getattr(payload.position.tradeData, "openTimestamp", 0) or 0)
                 self._resolve_pending_order(
                     msg_id,
                     {
                         "ok": True,
                         "ticket": int(payload.position.positionId),
                         "entry": float(getattr(payload.position, "price", 0.0)),
+                        "open_iso": self._ms_to_iso(open_ms),
                     },
                 )
             if payload.HasField("deal") and payload.deal.HasField(
@@ -766,8 +785,44 @@ class CTraderOpenAPIExecutor:
                 pid = int(payload.deal.positionId)
                 digits = getattr(d, "moneyDigits", self.money_digits)
                 net = (d.grossProfit + d.swap + d.commission) / (10 ** digits)
+                exec_ms = int(
+                    getattr(payload.deal, "executionTimestamp", 0)
+                    or getattr(payload.deal, "createTimestamp", 0)
+                    or 0
+                )
+                close_iso = self._ms_to_iso(exec_ms)
                 with self._lock:
                     self.closed_pnl_by_position[pid] = round(net, 2)
+                    if close_iso:
+                        self.closed_ts_by_position[pid] = close_iso
+
+        elif isinstance(payload, ProtoOADealListRes):
+            deals_map: Dict[int, dict] = {}
+            for deal in payload.deal:
+                pid = int(getattr(deal, "positionId", 0) or 0)
+                if pid <= 0:
+                    continue
+                exec_ms = int(
+                    getattr(deal, "executionTimestamp", 0)
+                    or getattr(deal, "createTimestamp", 0)
+                    or 0
+                )
+                iso_val = self._ms_to_iso(exec_ms)
+                entry = deals_map.setdefault(pid, {"open_iso": None, "close_iso": None, "pnl": None})
+                if deal.HasField("closePositionDetail"):
+                    d = deal.closePositionDetail
+                    digits = getattr(d, "moneyDigits", self.money_digits)
+                    net = (d.grossProfit + d.swap + d.commission) / (10 ** digits)
+                    entry["pnl"] = round(net, 2)
+                    if iso_val:
+                        entry["close_iso"] = iso_val
+                else:
+                    if iso_val and not entry["open_iso"]:
+                        entry["open_iso"] = iso_val
+            with self._lock:
+                self._deals_by_position = deals_map
+                if self._deals_evt is not None:
+                    self._deals_evt.set()
 
         elif isinstance(payload, ProtoOAOrderErrorEvent):
             err = (
@@ -798,6 +853,27 @@ class CTraderOpenAPIExecutor:
             self._bar_results[key] = df
             if key in self._bar_events:
                 self._bar_events[key].set()
+
+    def fetch_historical_deals(self, days: int = 14, timeout: float = 10.0) -> Dict[int, dict]:
+        if not self.account_authed:
+            return {}
+        evt = threading.Event()
+        with self._lock:
+            self._deals_evt = evt
+            self._deals_by_position = {}
+
+        now_ms = int(time.time() * 1000)
+        req = ProtoOADealListReq()
+        req.ctidTraderAccountId = self.account_id
+        req.fromTimestamp = now_ms - (int(days) * 86400 * 1000)
+        req.toTimestamp = now_ms
+        req.maxRows = 200
+        self._safe_send(req)
+
+        evt.wait(timeout=timeout)
+        with self._lock:
+            self._deals_evt = None
+            return dict(self._deals_by_position)
 
     def _usd_to_account_rate(self) -> Optional[float]:
         dep = self._assets_by_id.get(self.deposit_asset_id or -1, "")
@@ -972,5 +1048,6 @@ class CTraderOpenAPIExecutor:
                 "lots": round(vol_cents / spec.lot_size, 4),
                 "volume": vol_cents,
                 "entry": res.get("entry") or entry_price or ref,
+                "open_iso": res.get("open_iso"),
             }
         return {"ok": False, "error": res.get("error", "Order timeout")}
