@@ -288,6 +288,52 @@ class MultiUserCTraderRunner:
         logging.info("Connected ctid=%s [%s]", resolved_key, uname)
         return ex
 
+    @staticmethod
+    def _sync_user_deal_timestamps(
+        cloud: AFISCloudSync, uname: str, ex: CTraderOpenAPIExecutor
+    ) -> None:
+        if not cloud.client:
+            return
+        try:
+            recent_rows = (
+                cloud.client.table("afis_trades")
+                .select("id,ticket,created_at,status,pnl")
+                .eq("username", uname)
+                .order("id", desc=True)
+                .limit(25)
+                .execute()
+                .data
+                or []
+            )
+            if not any(r.get("ticket") for r in recent_rows):
+                return
+            deals = ex.fetch_historical_deals(days=14, timeout=8.0)
+            if not deals:
+                return
+            for r in recent_rows:
+                t_id = int(r.get("ticket") or 0)
+                d_info = deals.get(t_id)
+                if not d_info:
+                    continue
+                real_iso = d_info.get("close_iso") or d_info.get("open_iso")
+                upd_fields = {}
+                if real_iso and str(r.get("created_at") or "")[:19] != real_iso[:19]:
+                    upd_fields["created_at"] = real_iso
+                if d_info.get("pnl") is not None and r.get("pnl") is None:
+                    net_p = float(d_info["pnl"])
+                    upd_fields["pnl"] = net_p
+                    upd_fields["status"] = (
+                        "WIN" if net_p > 0 else ("LOSS" if net_p < 0 else "BE")
+                    )
+                if upd_fields:
+                    cloud.client.table("afis_trades").update(upd_fields).eq(
+                        "id", r["id"]
+                    ).execute()
+        except Exception as sync_ts_err:
+            logging.warning(
+                "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
+            )
+
     def _process_single_user(
         self,
         cloud: AFISCloudSync,
@@ -315,6 +361,8 @@ class MultiUserCTraderRunner:
             ex = self._ensure_user_executor(cloud, u, user_cfg)
             if not ex:
                 return open_tickets, pnl_map
+
+            self._sync_user_deal_timestamps(cloud, uname, ex)
 
             raw_msg = str(u.get("ctrader_status_msg") or "")
             if raw_msg.startswith("DEMO_TEST:"):
