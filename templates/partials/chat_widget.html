@@ -1,0 +1,36 @@
+<!-- Square #960116 Floating Chat Button (Bottom-Right) -->
+<button type="button" class="afis-chat-fab" id="afisChatFab" aria-label="Open Support Chat">
+  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="14" rx="2.5" fill="#ffffff" />
+    <path d="M7 18L4 21V18H7Z" fill="#ffffff" />
+    <circle cx="8.5" cy="11" r="1.45" fill="#960116" />
+    <circle cx="12" cy="11" r="1.45" fill="#960116" />
+    <circle cx="15.5" cy="11" r="1.45" fill="#960116" />
+  </svg>
+</button>
+
+<!-- Live Support Chat Popup -->
+<div class="afis-chat-overlay" id="afisChatOverlay" aria-hidden="true">
+  <div class="afis-chat-sheet" role="dialog" aria-modal="true" aria-label="AFISBot Live Chat">
+    <div class="afis-chat-head">
+      <div>
+        <div class="afis-chat-head-title" id="afisChatTitle">AFISBot Support Chat</div>
+        <div class="afis-chat-sub" id="afisChatSub">Messages go directly to Admin</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="afis-chat-hbtn" id="afisChatBackBtn" style="display:none;">← Inbox</button>
+        <button type="button" class="afis-chat-hbtn" id="afisChatCloseBtn" aria-label="Close">✕</button>
+      </div>
+    </div>
+
+    <div class="afis-chat-body" id="afisChatBody">
+      <div class="afis-chat-empty">Loading chat...</div>
+    </div>
+
+    <form class="afis-chat-foot" id="afisChatForm">
+      <input type="text" id="afisChatInput" placeholder="Write a message to Admin..." autocomplete="off" maxlength="1000" />
+      <button type="submit" class="afis-chat-send" id="afisChatSendBtn">Send</button>
+    </form>
+  </div>
+</div>
+
