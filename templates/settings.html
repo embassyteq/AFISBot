@@ -3,6 +3,19 @@
 {% block page_css %}
 <link rel="stylesheet" href="/static/css/history_admin.css">
 <link rel="stylesheet" href="/static/css/settings.css?v=11">
+<style>
+  .settings-divider {
+    border: 0;
+    border-top: 1px solid var(--border, #262626);
+    margin: 18px 0;
+    width: 100%;
+  }
+  .settings-danger-btn {
+    background: #960116 !important;
+    color: #ffffff !important;
+    border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -24,6 +37,8 @@
     <button class="settings-btn" type="submit">💾 Save Price</button>
   </form>
 
+  <hr class="settings-divider">
+
   <form id="sec-writeup" class="settings-card js-pin-form" method="post" action="/admin/settings/writeup">
     <h3>🏷️ Subscription Plan Write-Up</h3>
     {% if flash and flash_section == "writeup" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
@@ -40,6 +55,8 @@
     <input type="hidden" name="admin_pin" value="">
     <button class="settings-btn" type="submit">💾 Save Write-Up</button>
   </form>
+
+  <hr class="settings-divider">
 
   <form id="sec-email" class="settings-card js-pin-form" method="post" action="/admin/settings/email">
     <h3>📧 Email License Users</h3>
@@ -61,7 +78,20 @@
     <input type="hidden" name="admin_pin" value="">
     <button class="settings-btn" type="submit">📨 Send Email</button>
   </form>
+
+  <hr class="settings-divider">
+
+  <form id="sec-chat" class="settings-card js-pin-form" method="post" action="/admin/settings/clear-chat">
+    <h3>💬 Support Chat Maintenance</h3>
+    {% if flash and flash_section == "chat" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
+    <p class="muted" style="margin: 0 0 12px; font-size: 13px;">Permanently delete all guest and user support chat conversations from the widget.</p>
+
+    <input type="hidden" name="admin_pin" value="">
+    <button class="settings-btn settings-danger-btn" type="submit">🗑️ Clear All Chat</button>
+  </form>
 </section>
+
+<hr class="settings-divider">
 
 <a class="btn-secondary settings-back" href="/admin">← Back to Admin</a>
 
