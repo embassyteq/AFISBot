@@ -15,29 +15,28 @@
   border-color: var(--accent);
 }
 
-.hist-head,
-.hist-row {
+.user-grid-head,
+.user-row {
   display: grid;
-  grid-template-columns: 25px minmax(0, 1.35fr) minmax(0, 0.72fr) 60px 60px 50px;
+  grid-template-columns: 1.15fr 1.15fr 0.9fr 65px;
   align-items: center;
   gap: 5px;
 }
 
-.hist-head {
+.user-grid-head {
   font-size: 15px;
   font-weight: 700;
   color: var(--text);
   padding-bottom: 10px;
 }
 
-.hist-row {
-  padding: 10px 0;
+.user-row {
+  padding: 15px 0;
   border-bottom: 1px solid var(--border);
   font-size: 15px;
 }
 
-.cell-trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cell-mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status-txt { font-size: 15px; font-weight: 600; white-space: nowrap; }
 
 .info-btn {
   background: var(--surface);
@@ -51,25 +50,8 @@
   cursor: pointer;
 }
 
-.info-banner { background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc; padding: 15px; border-radius: 10px; font-size: 15px; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); z-index: 300; align-items: center; justify-content: center; padding: 15px; }
 .modal-backdrop.open { display: flex; }
 .modal-box { background: var(--bg); border: 1px solid var(--border); border-radius: 15px; width: 100%; max-width: 400px; padding: 20px; }
-
-.back-pill {
-  position: fixed;
-  bottom: 15px;
-  left: max(20px, calc(50vw - 220px));
-  z-index: 95;
-  background: #26272b;
-  color: #ffffff;
-  border: 1px solid #3f3f46;
-  padding: 10px 20px;
-  border-radius: 999px;
-  font-size: 15px;
-  font-weight: 600;
-  text-decoration: none;
-  box-shadow: none;
-}
 
