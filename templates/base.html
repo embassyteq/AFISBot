@@ -16,37 +16,34 @@
   {% block page_css %}{% endblock %}
   
   <style>
-  html, body {
+  html {
     margin: 0;
-    padding: 0 !important;
-    width: 100%;
-    height: 100% !important;
-    overflow: hidden !important;
+    height: auto !important;
+    min-height: 100%;
+    overflow-y: visible !important;
+    overflow-x: clip !important;
+    overscroll-behavior-y: auto !important;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
     -webkit-text-size-adjust: 100% !important;
     text-size-adjust: 100% !important;
   }
-  .page-scroll {
-    width: 100%;
-    height: 100%;
-    overflow-y: auto !important;
-    overflow-x: clip !important;
-    -webkit-overflow-scrolling: touch;
-    max-width: 480px;
+  body {
     margin: 0 auto;
-    padding: 15px 20px 20px;
+    padding: 15px 20px 20px !important;
+    height: auto !important;
+    min-height: 100%;
+    overflow-y: visible !important;
+    overflow-x: clip !important;
+    overscroll-behavior-y: auto !important;
     scrollbar-width: none !important;
     -ms-overflow-style: none !important;
   }
-  .page-scroll::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-    background: transparent !important;
-  }
-  html.overlay-scroll-lock .page-scroll,
-  body.overlay-scroll-lock .page-scroll,
-  body.drawer-open .page-scroll {
+  html.overlay-scroll-lock,
+  body.overlay-scroll-lock,
+  body.drawer-open {
     overflow: hidden !important;
+    overflow-y: hidden !important;
     overscroll-behavior: none !important;
   }
   *, *::before, *::after {
@@ -57,11 +54,13 @@
     user-select: none !important;
     -webkit-touch-callout: none !important;
   }
-  *::-webkit-scrollbar {
+  .afis-chat-body::-webkit-scrollbar,
+  .drawer-panel::-webkit-scrollbar,
+  .modal-box::-webkit-scrollbar,
+  .table-scroll::-webkit-scrollbar {
     display: none !important;
     width: 0 !important;
     height: 0 !important;
-    background: transparent !important;
   }
   input, textarea, select {
     -webkit-user-select: text !important;
@@ -272,6 +271,12 @@
     </div>
   </div>
 
+  <div class="brand-header">
+    <img src="/assets/afisbot.png" alt="AFISBot" />
+    <h1>{{ header_title or "AFISBot" }}</h1>
+    <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
+  </div>
+
   {% if user %}
   {% set is_expired_lic = "Expired" in (license_status or "") %}
   {% set display_email = (profile.email if profile and profile.email else (user.email if user.email else (support_email if user.is_owner else "Not set"))) %}
@@ -342,37 +347,29 @@
   {% endif %}
   {% endif %}
 
-  <div class="page-scroll">
-    <div class="brand-header">
-      <img src="/assets/afisbot.png" alt="AFISBot" />
-      <h1>{{ header_title or "AFISBot" }}</h1>
-      <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
-    </div>
+  <main class="container">
+    {% block content %}{% endblock %}
 
-    <main class="container">
-      {% block content %}{% endblock %}
-
-      <details class="support-accordion">
-        <summary>📩 Contact Support &amp; Help</summary>
-        <div class="support-body">
-          <p>Need assistance with crypto payment verification, license activation, or MetaTrader 5 / cTrader setup?</p>
-          <ul>
-            {% if support_email %}
-            <li><strong>Official Support Email:</strong><br /><a href="mailto:{{ support_email }}">{{ support_email }}</a></li>
-            {% endif %}
-            <li><strong>Response Time:</strong> Within 1–4 hours [Monday – Saturday]</li>
-            <li><em>Note: Please include your <strong>Username</strong> or <strong>Transaction Hash [TXID]</strong> in your email for faster assistance.</em></li>
-          </ul>
-          {% if whatsapp_url or telegram_url %}
-          <div class="grid-2">
-            {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="btn-secondary">💬 WhatsApp</a>{% endif %}
-            {% if telegram_url %}<a href="{{ telegram_url }}" target="_blank" rel="noopener" class="btn-secondary">✈ Telegram</a>{% endif %}
-          </div>
+    <details class="support-accordion">
+      <summary>📩 Contact Support &amp; Help</summary>
+      <div class="support-body">
+        <p>Need assistance with crypto payment verification, license activation, or MetaTrader 5 / cTrader setup?</p>
+        <ul>
+          {% if support_email %}
+          <li><strong>Official Support Email:</strong><br /><a href="mailto:{{ support_email }}">{{ support_email }}</a></li>
           {% endif %}
+          <li><strong>Response Time:</strong> Within 1–4 hours [Monday – Saturday]</li>
+          <li><em>Note: Please include your <strong>Username</strong> or <strong>Transaction Hash [TXID]</strong> in your email for faster assistance.</em></li>
+        </ul>
+        {% if whatsapp_url or telegram_url %}
+        <div class="grid-2">
+          {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="btn-secondary">💬 WhatsApp</a>{% endif %}
+          {% if telegram_url %}<a href="{{ telegram_url }}" target="_blank" rel="noopener" class="btn-secondary">✈ Telegram</a>{% endif %}
         </div>
-      </details>
-    </main>
-  </div>
+        {% endif %}
+      </div>
+    </details>
+  </main>
 
   {% include "partials/chat_widget.html" %}
 </body>
