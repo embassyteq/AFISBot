@@ -1,10 +1,8 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css" />
+<link rel="stylesheet" href="/static/css/history_admin.css?v=3" />
 {% endblock %}
 {% block content %}
-<a href="/admin" class="back-pill">← Back to Admin</a>
-
 {% if flash_ok %}
 <div class="alert-ok">{{ flash_ok }}</div>
 {% endif %}
