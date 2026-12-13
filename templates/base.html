@@ -8,10 +8,10 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
-  <link rel="stylesheet" href="/static/css/home.css?v=5" />
-  <link rel="stylesheet" href="/static/css/chat_widget.css?v=12" />
+  <link rel="stylesheet" href="/static/css/home.css?v=6" />
+  <link rel="stylesheet" href="/static/css/chat_widget.css?v=13" />
   {% if user %}
-  <link rel="stylesheet" href="/static/css/sidebar.css?v=7" />
+  <link rel="stylesheet" href="/static/css/sidebar.css?v=8" />
   {% endif %}
   {% block page_css %}{% endblock %}
   
@@ -25,6 +25,15 @@
     overscroll-behavior: none !important;
     -webkit-text-size-adjust: 100% !important;
     text-size-adjust: 100% !important;
+  }
+  .nav-left {
+    gap: 10px !important;
+  }
+  .icon-btn {
+    width: 35px !important;
+    height: 35px !important;
+    border-radius: 10px !important;
+    font-size: 15px !important;
   }
   .page-scroll {
     width: 100%;
@@ -72,7 +81,6 @@
     transform: translate(-50%, 0);
     opacity: 1;
   }
-
   *, *::before, *::after {
     touch-action: pan-x pan-y !important;
     scrollbar-width: none !important;
