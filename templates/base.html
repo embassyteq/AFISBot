@@ -126,13 +126,12 @@
 </style>
 
   <script src="/static/js/theme.js?v=2" defer></script>
-  <script src="/static/js/app.js?v=2" defer></script>
   <script src="/static/js/chat_widget.js?v=1" defer></script>
 
   <script>
 (function () {
   var POPUP_SEL = ".modal, .popup, .dialog-backdrop, .modal-backdrop, .afis-chat-overlay, [data-modal], [role='dialog']";
-  var CLOSE_SEL = "[data-close], .close, .modal-close, #close-telegram-modal, button[aria-label='Close']";
+  var CLOSE_SEL = "[data-close], .close, .modal-close, button[aria-label='Close']";
   var OPEN_CLS = ["open", "show", "active", "is-open"];
   var lastTap = 0;
 
@@ -224,11 +223,6 @@
 
   document.addEventListener("click", function (e) {
     var t = e.target;
-    var sb = document.getElementById("profile-sidebar");
-    var openBtn = document.getElementById("sidebar-open");
-    if (sb && !sb.contains(t) && !(openBtn && openBtn.contains(t))) {
-      OPEN_CLS.forEach(function (c) { sb.classList.remove(c); });
-    }
     document.querySelectorAll("details[open]").forEach(function (d) {
       if (!d.contains(t)) d.removeAttribute("open");
     });
