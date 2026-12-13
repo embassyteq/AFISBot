@@ -1,8 +1,8 @@
 /* Square #960116 Support Chat Button & Popup */
 .afis-chat-fab {
   position: fixed;
-  bottom: 68px;
-  right: max(18px, calc(50vw - 222px));
+  bottom: 65px;
+  right: max(25px, calc(50vw - 222px));
   z-index: 920;
   width: 50px;
   height: 50px;
