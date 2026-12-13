@@ -37,20 +37,6 @@ class AFISCloudSync:
             self._init_client()
         return self.client is not None and self.last_error == ""
 
-    def get_control_state(self) -> dict:
-        default = {"bot_running": True, "risk_per_trade_pct": 0.0}
-        if not self.client:
-            return default
-        try:
-            res = self.client.table("afis_control").select("*").eq("id", 1).execute()
-            self.last_error = ""
-            if res.data and len(res.data) > 0:
-                return next(iter(res.data), default)
-            return default
-        except Exception as e:
-            self.last_error = str(e)
-            return default
-
     def update_control_state(self, bot_running: bool, risk_pct: float) -> None:
         if not self.client:
             return
@@ -79,6 +65,7 @@ class AFISCloudSync:
             rec = next(iter(res.data or []), {})
             if not rec:
                 return default
+
             return {
                 "bot_running": bool(rec.get("bot_running", True)) if rec.get("bot_running") is not None else True,
                 "risk_per_trade_pct": float(rec.get("risk_per_trade_pct") if rec.get("risk_per_trade_pct") is not None else 0.0),
