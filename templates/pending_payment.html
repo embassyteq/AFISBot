@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css" />
-<link rel="stylesheet" href="/static/css/admin.css" />
+<link rel="stylesheet" href="/static/css/history_admin.css?v=2" />
+<link rel="stylesheet" href="/static/css/admin.css?v=2" />
 {% endblock %}
 {% block content %}
 <a href="/admin" class="back-pill">← Back to Admin</a>
@@ -26,10 +26,10 @@
   <details class="pay-accordion">
     <summary>{{ "🔄 RENEWAL" if p.payment_type == "RENEWAL" else "🆕 NEW LICENSE" }} | User: {{ p.desired_username }} | {{ p.network }}</summary>
     <div class="pay-body">
-      <p><strong>Amount:</strong> ${{ p.amount_usd or 15 }} ({{ p.plan_months or 1 }} Month)</p>
+      <p><strong>Amount:</strong> ${{ p.amount_usd or 25 }} ({{ p.plan_months or 1 }} Month)</p>
       <p><strong>Email:</strong> {{ p.email or "N/A" }}</p>
       <p><strong>Network:</strong> {{ p.network }}</p>
-      <p style="margin-bottom: 12px;"><strong>TXID:</strong> {{ p.txid }}</p>
+      <p style="margin-bottom: 10px;"><strong>TXID:</strong> {{ p.txid }}</p>
       <div class="grid-2">
         <button type="button" class="btn-primary" onclick="openPinModal('{{ 'approve_renewal' if p.payment_type == 'RENEWAL' else 'approve_new' }}', {id: '{{ p.id }}'})">✅ Approve</button>
         <button type="button" class="btn-secondary" onclick="openPinModal('decline_payment', {id: '{{ p.id }}'})">❌ Decline</button>
@@ -46,7 +46,7 @@
 
 <div class="modal-backdrop" id="pinModal">
   <div class="modal-box">
-    <div class="row-between" style="margin-bottom: 12px;">
+    <div class="row-between" style="margin-bottom: 10px;">
       <strong>🔐 Admin PIN Verification</strong>
       <button type="button" class="icon-btn" onclick="document.getElementById('pinModal').classList.remove('open')">✕</button>
     </div>
