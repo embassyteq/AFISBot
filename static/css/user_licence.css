@@ -18,34 +18,35 @@
 .user-grid-head,
 .user-row {
   display: grid;
-  grid-template-columns: 1.15fr 1.15fr 0.9fr 65px;
+  grid-template-columns: 1.15fr 1.15fr 0.9fr 58px;
   align-items: center;
   gap: 5px;
 }
 
 .user-grid-head {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text);
   padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 
 .user-row {
-  padding: 15px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--border);
-  font-size: 15px;
+  font-size: 13px;
 }
 
-.status-txt { font-size: 15px; font-weight: 600; white-space: nowrap; }
+.status-txt { font-size: 13px; font-weight: 600; white-space: nowrap; }
 
 .info-btn {
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
-  height: 35px;
+  height: 32px;
   padding: 0 10px;
-  border-radius: 10px;
-  font-size: 15px;
+  border-radius: 8px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
