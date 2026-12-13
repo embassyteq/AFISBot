@@ -76,7 +76,10 @@
 
 <hr class="divider" />
 
-<p class="disclaimer-text">⚠️ <strong>Risk &amp; Software Disclaimer:</strong> AFISBot is an automated algorithmic execution tool designed for MetaTrader 5 and cTrader, and does not constitute financial, investment, or trading advice. Trading leveraged foreign exchange pairs [GBPUSD] and commodities [Gold / XAUUSD] carries a high level of risk and may not be suitable for all investors. Past backtest or simulated performance is not indicative of future results. You are solely responsible for your account configuration, risk per trade settings, and capital management—always test on a Demo account first and never trade with money you cannot afford to lose.</p>
+<div class="disclaimer-box">
+  <span class="disclaimer-title">⚠️ Risk &amp; Software Disclaimer</span>
+  <p class="disclaimer-text">AFISBot is an automated execution tool for cTrader and does not constitute financial advice. Trading leveraged forex [GBPUSD] and commodities [XAUUSD] carries high risk, and past performance does not guarantee future results. You are solely responsible for your risk settings and capital—always test on a Demo account first and never trade money you cannot afford to lose.</p>
+</div>
 
 {% if flash_ok or flash_err %}
 <div class="modal-backdrop open" id="renewResultModal" onclick="if(event.target===this)this.classList.remove('open');">
@@ -94,5 +97,67 @@
   </div>
 </div>
 {% endif %}
+{% endblock %}
+
+{% extends "base.html" %}
+{% block content %}
+<div class="metric-label">Historical Win Rate</div>
+<div class="metric-value">{{ win_rate }}</div>
+
+<hr class="divider" />
+
+{% if flash_ok %}
+<div class="alert-ok">{{ flash_ok }}</div>
+{% endif %}
+{% if expiry_notice %}
+<div class="alert-err">{{ expiry_notice }}</div>
+{% endif %}
+{% if error %}
+<div class="alert-err">{{ error }}</div>
+{% endif %}
+
+<form method="post" action="/login">
+  <label class="field-label" for="username">Username</label>
+  <input type="text" id="username" name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" />
+
+  <label class="field-label" for="password">Password</label>
+  <div class="pw-wrap">
+    <input type="password" id="password" name="password" required autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" />
+    <button type="button" class="pw-eye" aria-label="Toggle password" onclick="var p=document.getElementById('password');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'👁':'🙈';">👁</button>
+  </div>
+
+  <p class="forgot-note">
+    Forgot password? <a href="/forgot-password" style="color: #60a5fa; text-decoration: underline;">Reset here</a>
+  </p>
+
+  <div class="grid-2">
+    <button type="submit" class="btn-primary">Sign in</button>
+    <a href="/payment" class="btn-secondary">Purchase License</a>
+  </div>
+</form>
+
+<hr class="divider" />
+
+<div class="disclaimer-box">
+  <span class="disclaimer-title">⚠️ Risk &amp; Software Disclaimer</span>
+  <p class="disclaimer-text">AFISBot is an automated execution tool for cTrader and does not constitute financial advice. Trading leveraged forex [GBPUSD] and commodities [XAUUSD] carries high risk, and past performance does not guarantee future results. You are solely responsible for your risk settings and capital—always test on a Demo account first and never trade money you cannot afford to lose.</p>
+</div>
+
+<script>
+(function () {
+  ["username", "password"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", function () {
+      var pos = el.selectionStart;
+      var lower = el.value.toLowerCase();
+      if (el.value !== lower) {
+        el.value = lower;
+        if (typeof pos === "number") el.setSelectionRange(pos, pos);
+      }
+    });
+  });
+})();
+</script>
 {% endblock %}
 
