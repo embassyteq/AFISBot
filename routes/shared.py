@@ -27,10 +27,10 @@ templates.TemplateResponse = _compat_template_response
 cloud = AFISCloudSync(url=get_secret("SUPABASE_URL"), key=get_secret("SUPABASE_KEY"))
 
 PLANS = {
-    "1": ("1 Month — $15 [Launch Price]", 1, 15),
-    "3": ("3 Months — $40 [Save 11%]", 3, 40),
-    "6": ("6 Months — $70 [Save 22%]", 6, 70),
-    "12": ("12 Months — $120 [Save 33%]", 12, 120),
+    "1": ("1 Month — $25 [Price]", 1, 25),
+    "3": ("3 Months — $65 [Save 13%]", 3, 65),
+    "6": ("6 Months — $115 [Save 23%]", 6, 115),
+    "12": ("12 Months — $200 [Save 33%]", 12, 200),
 }
 
 NETWORKS = [
@@ -152,3 +152,4 @@ def log_admin_action(admin_user: str, action_type: str, target_user: str, detail
         }).execute()
     except Exception:
         pass
+
