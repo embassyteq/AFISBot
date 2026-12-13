@@ -29,8 +29,8 @@
   z-index: 960;
   background: rgba(0, 0, 0, 0.72);
   align-items: flex-end;
-  justify-content: center;
-  padding: 14px;
+  justify-content: flex-end;
+  padding: 14px max(25px, calc(50vw - 222px)) 65px 14px;
 }
 
 .afis-chat-overlay.open {
@@ -38,10 +38,10 @@
 }
 
 .afis-chat-sheet {
-  width: 100%;
+  width: calc(100vw - max(25px, calc(50vw - 222px)) - 14px);
   max-width: 444px;
-  height: 74vh;
-  max-height: 560px;
+  height: 70vh;
+  max-height: 540px;
   background: var(--card-bg, #0c0d10);
   color: var(--text, #fafafa);
   border: 1px solid var(--border, #262626);
