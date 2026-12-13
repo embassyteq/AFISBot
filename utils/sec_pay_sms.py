@@ -12,9 +12,6 @@ def get_secret(key: str, default: str = "") -> str:
     val = os.environ.get(key, default)
     return str(val) if val is not None else default
 
-def _sec_helper(k: str) -> str:
-    return get_secret(k, "")
-
 def _smtp_env() -> tuple[str, str]:
     user = (get_secret("SMTP_EMAIL") or get_secret("GMAIL_USER")).strip()
     raw_pwd = (
@@ -133,3 +130,4 @@ def send_afis_email(to_email: str, subject: str, body: str, timeout: float = 5.0
             return True, "Sent"
         except Exception as e_tls:
             return False, f"SMTP blocked/timed out ({e_ssl} | {e_tls})"
+
