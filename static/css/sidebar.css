@@ -11,8 +11,8 @@
   top: 0;
   left: 0;
   bottom: 0;
-  width: 50vw !important;
-  max-width: 50vw !important;
+  width: 75vw !important;
+  max-width: 280px !important;
   min-width: 0 !important;
   background: #0e1014;
   border-right: none;
@@ -152,3 +152,4 @@ a.sb-logout,
   gap: 10px;
   text-decoration: none;
 }
+
