@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/css/home.css?v=12" />
   <link rel="stylesheet" href="/static/css/chat_widget.css?v=13" />
   {% if user %}
-  <link rel="stylesheet" href="/static/css/sidebar.css?v=8" />
+  <link rel="stylesheet" href="/static/css/sidebar.css?v=9" />
   {% endif %}
   {% block page_css %}{% endblock %}
   
@@ -338,46 +338,44 @@
   {% if user %}
   {% set is_expired_lic = "Expired" in (license_status or "") %}
   {% set display_email = (profile.email if profile and profile.email else (user.email if user.email else (support_email if user.is_owner else "Not set"))) %}
+  {% set current_path = request.url.path if request else "" %}
   <div class="drawer-backdrop" id="drawerBackdrop" onclick="document.body.classList.remove('drawer-open')"></div>
   <aside class="drawer-panel" id="drawerPanel">
-    <div class="sb-top">
+    <div class="sb-header">
+      <div class="sb-profile-row">
+        <div class="sb-avatar">{{ (user.username or "A")[0] }}</div>
+        <div class="sb-user-meta">
+          <div class="sb-username">{{ user.username }}</div>
+          <span class="sb-role-pill">{% if user.is_owner %}👑 Admin{% else %}✨ Licensed{% endif %}</span>
+        </div>
+      </div>
       <button type="button" class="sb-close" id="drawerClose" aria-label="Close sidebar" onclick="document.body.classList.remove('drawer-open')">«</button>
     </div>
 
-    <div class="sb-title">👤 Profile</div>
-    <span class="sb-mono">{% if user.is_owner %}[👑 Admin]{% else %}[✨ Licensed User]{% endif %}</span>
-
-    <div class="sb-field">
-      <span class="sb-label">User</span>
-      <span class="sb-mono">{{ user.username }}</span>
+    <div class="sb-card">
+      <div class="sb-card-row">
+        <span class="sb-label">Email</span>
+        <span class="sb-value">{{ display_email }}</span>
+      </div>
+      <hr class="sb-card-divider" />
+      <div class="sb-card-row">
+        <span class="sb-label">License</span>
+        <span class="sb-status-pill {% if is_expired_lic %}expired{% endif %}">{{ license_status or "Active" }}</span>
+      </div>
     </div>
-
-    <div class="sb-field">
-      <span class="sb-label">Email</span>
-      <span class="sb-mono">{{ display_email }}</span>
-    </div>
-
-    <div class="sb-field">
-      <span class="sb-label">License</span>
-      <span class="sb-mono">{{ license_status or "Active" }}</span>
-    </div>
-
-    <hr class="sb-divider" />
 
     <div class="sb-nav">
       {% if user.is_owner %}
-      <a href="/dashboard" class="sb-btn">📈 Client Dashboard</a>
+      <a href="/dashboard" class="sb-btn {% if current_path.startswith('/dashboard') %}active{% endif %}">📈 Client Dashboard</a>
       <button type="button" class="sb-btn" id="openTgBtn" onclick="document.body.classList.remove('drawer-open');document.getElementById('tgModal').classList.add('open');">📲 Telegram Alerts</button>
-      <a href="/admin" class="sb-btn">👑 Admin Dashboard</a>
+      <a href="/admin" class="sb-btn {% if current_path.startswith('/admin') %}active{% endif %}">👑 Admin Dashboard</a>
       {% elif is_expired_lic %}
-      <a href="/renew" class="sb-btn">🔄 Renew License</a>
+      <a href="/renew" class="sb-btn {% if current_path.startswith('/renew') %}active{% endif %}">🔄 Renew License</a>
       {% else %}
-      <a href="/renew" class="sb-btn">🔄 Renew License</a>
+      <a href="/renew" class="sb-btn {% if current_path.startswith('/renew') %}active{% endif %}">🔄 Renew License</a>
       <button type="button" class="sb-btn" id="openTgBtn" onclick="document.body.classList.remove('drawer-open');document.getElementById('tgModal').classList.add('open');">📲 Telegram Alerts</button>
       {% endif %}
     </div>
-
-    <hr class="sb-divider" />
 
     <a href="/logout" class="sb-logout">🚪 Logout</a>
   </aside>
