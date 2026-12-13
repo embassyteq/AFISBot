@@ -110,22 +110,6 @@ select:focus {
 .modal-backdrop.open { display: flex; }
 .modal-box { background: var(--bg); border: 1px solid var(--border); border-radius: 15px; width: 100%; max-width: 400px; padding: 20px; }
 
-.back-pill {
-  position: fixed;
-  bottom: 15px;
-  left: max(20px, calc(50vw - 220px));
-  z-index: 95;
-  background: #26272b;
-  color: #ffffff;
-  border: 1px solid #3f3f46;
-  padding: 10px 20px;
-  border-radius: 999px;
-  font-size: 15px;
-  font-weight: 600;
-  text-decoration: none;
-  box-shadow: none;
-}
-
 #paySuccessModal { display: none; position: fixed; inset: 0; z-index: 950; align-items: center; justify-content: center; padding: 15px; background: rgba(0, 0, 0, 0.72); }
 #paySuccessModal.open { display: flex; }
 .pay-modal-box { width: 100%; max-width: 340px; padding: 20px 15px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: center; }
