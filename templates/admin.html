@@ -58,7 +58,7 @@
   {% endif %}
 
   <label class="field-label" for="createUser">Username [letters &amp; numbers only]</label>
-  <input type="text" id="createUser" autocomplete="off" />
+  <input type="text" id="createUser" autocapitalize="none" spellcheck="false" style="text-transform: lowercase;" oninput="this.value = this.value.toLowerCase().replace(/[^a-z0-9]/g, '')" autocomplete="off" />
 
   <label class="field-label" for="createEmail">User Email [Required]</label>
   <input type="email" id="createEmail" autocomplete="off" />
@@ -210,7 +210,7 @@ function openPinModal(act, obj) {
   document.getElementById("pinModal").classList.add("open");
 }
 function submitCreateUser() {
-  var u = document.getElementById("createUser").value.trim();
+  var u = document.getElementById("createUser").value.trim().toLowerCase();
   var e = document.getElementById("createEmail").value.trim();
   var d = parseInt(document.getElementById("createDays").value || "30", 10);
   if (!u || !e) { alert("Username and Email are required."); return; }
