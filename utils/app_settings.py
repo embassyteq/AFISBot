@@ -3,16 +3,16 @@ import os
 import urllib.request
 
 DEFAULT_PLANS = {
-    "1": ("1 Month — $15 [Launch Price]", 1, 15),
-    "3": ("3 Months — $40 [Save 11%]", 3, 40),
-    "6": ("6 Months — $70 [Save 22%]", 6, 70),
-    "12": ("12 Months — $120 [Save 33%]", 12, 120),
+    "1": ("1 Month — $25 [Price]", 1, 25),
+    "3": ("3 Months — $65 [Save 13%]", 3, 65),
+    "6": ("6 Months — $115 [Save 23%]", 6, 115),
+    "12": ("12 Months — $200 [Save 33%]", 12, 200),
 }
 
 DEFAULT_TAGS = {
-    "1": "Launch Price",
-    "3": "Save 11%",
-    "6": "Save 22%",
+    "1": "Price",
+    "3": "Save 13%",
+    "6": "Save 23%",
     "12": "Save 33%",
 }
 
@@ -36,7 +36,7 @@ def _format_plan_label(months: int, price: int, tag: str) -> str:
 
 def _auto_tag(months: int, price: int, base_1m: float) -> str:
     if months == 1:
-        return "Launch Price"
+        return "Price"
     full = base_1m * months
     pct = int(round((1.0 - (price / full)) * 100)) if full > 0 else 0
     return f"Save {pct}%" if pct > 0 else ""
@@ -44,7 +44,7 @@ def _auto_tag(months: int, price: int, base_1m: float) -> str:
 def build_plans(
     prices: dict[str, int], tags: dict[str, str] | None = None
 ) -> dict[str, tuple[str, int, int]]:
-    p1 = max(1, int(prices.get("1", 15)))
+    p1 = max(1, int(prices.get("1", 25)))
     out = {}
     for key, months in (("1", 1), ("3", 3), ("6", 6), ("12", 12)):
         default_p = DEFAULT_PLANS[key][2]
@@ -125,3 +125,4 @@ def save_plan_prices(prices: dict[str, int]) -> None:
 def save_plan_tags(tags: dict[str, str]) -> None:
     prices, _ = _fetch_raw_billing()
     _persist_billing(prices, tags)
+
