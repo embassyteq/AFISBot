@@ -18,22 +18,23 @@
 .hist-head,
 .hist-row {
   display: grid;
-  grid-template-columns: 25px minmax(0, 1.35fr) minmax(0, 0.72fr) 60px 60px 50px;
+  grid-template-columns: 22px minmax(0, 1.35fr) minmax(0, 0.75fr) 54px 54px 44px;
   align-items: center;
   gap: 5px;
 }
 
 .hist-head {
-  font-size: 15px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text);
   padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 
 .hist-row {
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
-  font-size: 15px;
+  font-size: 12px;
 }
 
 .cell-trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -43,15 +44,15 @@
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
-  height: 35px;
-  padding: 0 10px;
-  border-radius: 10px;
-  font-size: 15px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
 
-.info-banner { background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc; padding: 15px; border-radius: 10px; font-size: 15px; }
+.info-banner { background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc; padding: 15px; border-radius: 10px; font-size: 14px; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); z-index: 300; align-items: center; justify-content: center; padding: 15px; }
 .modal-backdrop.open { display: flex; }
