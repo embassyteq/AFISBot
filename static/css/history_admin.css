@@ -15,28 +15,29 @@
   border-color: var(--accent);
 }
 
-.user-grid-head,
-.user-row {
+.hist-head,
+.hist-row {
   display: grid;
-  grid-template-columns: 1.15fr 1.15fr 0.9fr 65px;
+  grid-template-columns: 25px minmax(0, 1.35fr) minmax(0, 0.72fr) 60px 60px 50px;
   align-items: center;
   gap: 5px;
 }
 
-.user-grid-head {
+.hist-head {
   font-size: 15px;
   font-weight: 700;
   color: var(--text);
   padding-bottom: 10px;
 }
 
-.user-row {
-  padding: 15px 0;
+.hist-row {
+  padding: 10px 0;
   border-bottom: 1px solid var(--border);
   font-size: 15px;
 }
 
-.status-txt { font-size: 15px; font-weight: 600; white-space: nowrap; }
+.cell-trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell-mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .info-btn {
   background: var(--surface);
@@ -50,6 +51,7 @@
   cursor: pointer;
 }
 
+.info-banner { background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc; padding: 15px; border-radius: 10px; font-size: 15px; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); z-index: 300; align-items: center; justify-content: center; padding: 15px; }
 .modal-backdrop.open { display: flex; }
