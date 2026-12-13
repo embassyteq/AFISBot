@@ -42,7 +42,3 @@ def send_license_email_batch(recipients: list[str], subject: str, body: str) -> 
                 break
     return sent, last_err
 
-def send_license_email(recipients: list[str], subject: str, body: str) -> int:
-    sent, _ = send_license_email_batch(recipients, subject, body)
-    return sent
-
