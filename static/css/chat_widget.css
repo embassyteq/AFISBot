@@ -10,7 +10,7 @@
   background: #960116;
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  box-shadow: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -18,16 +18,12 @@
   padding: 0;
 }
 
-.afis-chat-fab:active {
-  transform: scale(0.96);
-}
-
 .afis-chat-overlay {
   display: none;
   position: fixed;
   inset: 0;
   z-index: 960;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.78);
   align-items: flex-end;
   justify-content: flex-end;
   padding: 14px max(25px, calc(50vw - 222px)) 65px 14px;
@@ -42,14 +38,14 @@
   max-width: 444px;
   height: 70vh;
   max-height: 540px;
-  background: var(--card-bg, #0c0d10);
+  background: var(--bg, #000000);
   color: var(--text, #fafafa);
   border: 1px solid var(--border, #262626);
-  border-radius: 14px;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  box-shadow: none;
 }
 
 .afis-chat-head {
