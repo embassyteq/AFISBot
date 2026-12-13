@@ -16,35 +16,60 @@
   {% block page_css %}{% endblock %}
   
   <style>
-  html {
+  html, body {
     margin: 0;
-    height: auto !important;
-    min-height: 100%;
-    overflow-y: visible !important;
-    overflow-x: clip !important;
-    overscroll-behavior-y: auto !important;
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
+    padding: 0 !important;
+    width: 100%;
+    height: 100% !important;
+    overflow: hidden !important;
+    overscroll-behavior: none !important;
     -webkit-text-size-adjust: 100% !important;
     text-size-adjust: 100% !important;
   }
-  body {
-    margin: 0 auto;
-    padding: 15px 20px 20px !important;
-    height: auto !important;
-    min-height: 100%;
-    overflow-y: visible !important;
+  .page-scroll {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto !important;
     overflow-x: clip !important;
-    overscroll-behavior-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 15px 20px 20px;
     scrollbar-width: none !important;
     -ms-overflow-style: none !important;
   }
-  html.overlay-scroll-lock,
-  body.overlay-scroll-lock,
-  body.drawer-open {
+  .page-scroll::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
+  }
+  html.overlay-scroll-lock .page-scroll,
+  body.overlay-scroll-lock .page-scroll,
+  body.drawer-open .page-scroll {
     overflow: hidden !important;
-    overflow-y: hidden !important;
     overscroll-behavior: none !important;
+  }
+  #ptr-pill {
+    position: fixed;
+    top: 15px;
+    left: 50%;
+    transform: translate(-50%, -60px);
+    z-index: 950;
+    background: #960116;
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 20px;
+    padding: 5px 15px;
+    font-size: 15px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+  }
+  #ptr-pill.show {
+    transform: translate(-50%, 0);
+    opacity: 1;
   }
   *, *::before, *::after {
     touch-action: pan-x pan-y !important;
@@ -54,14 +79,13 @@
     user-select: none !important;
     -webkit-touch-callout: none !important;
   }
-  .afis-chat-body::-webkit-scrollbar,
-  .drawer-panel::-webkit-scrollbar,
-  .modal-box::-webkit-scrollbar,
-  .table-scroll::-webkit-scrollbar {
+  *::-webkit-scrollbar {
     display: none !important;
     width: 0 !important;
     height: 0 !important;
+    background: transparent !important;
   }
+
   input, textarea, select {
     -webkit-user-select: text !important;
     user-select: text !important;
@@ -71,7 +95,6 @@
     -webkit-user-drag: none !important;
     pointer-events: none !important;
   }
-
   #mobile-only-gate {
     display: none;
     position: fixed;
@@ -225,9 +248,19 @@
   document.addEventListener("selectionchange", function () {
     if (!isEditable(document.activeElement)) clearSel();
   });
+
+  var ptrStartY = 0;
+  var ptrReady = false;
   document.addEventListener("touchstart", function (e) {
-    if (e.touches.length > 1) e.preventDefault();
+    if (e.touches.length > 1) { e.preventDefault(); return; }
+    var sc = document.querySelector(".page-scroll");
+    if (sc && sc.scrollTop <= 0 && !document.body.classList.contains("overlay-scroll-lock")) {
+      ptrStartY = e.touches[0].clientY;
+    } else {
+      ptrStartY = 0;
+    }
   }, { passive: false, capture: true });
+
   document.addEventListener("touchmove", function (e) {
     if (e.touches.length > 1 || (typeof e.scale === "number" && e.scale !== 1)) {
       e.preventDefault();
@@ -236,12 +269,36 @@
     if (document.body && document.body.classList.contains("overlay-scroll-lock")) {
       var scrollable = e.target && e.target.closest && e.target.closest(".afis-chat-body, .drawer-panel, .modal-box, dialog");
       if (!scrollable) e.preventDefault();
+      return;
+    }
+    var sc = document.querySelector(".page-scroll");
+    var pill = document.getElementById("ptr-pill");
+    if (ptrStartY > 0 && sc && sc.scrollTop <= 0 && pill) {
+      var dy = e.touches[0].clientY - ptrStartY;
+      if (dy > 45) {
+        pill.textContent = dy > 95 ? "↻ Release to Refresh" : "↓ Pull to Refresh";
+        pill.classList.add("show");
+        ptrReady = dy > 95;
+      } else {
+        pill.classList.remove("show");
+        ptrReady = false;
+      }
     }
   }, { passive: false, capture: true });
+
   document.addEventListener("touchend", function (e) {
     var now = Date.now();
     if (e.touches.length === 0 && now - lastTap <= 300 && !isInteractive(e.target)) e.preventDefault();
     lastTap = now;
+    var pill = document.getElementById("ptr-pill");
+    if (ptrReady) {
+      if (pill) pill.textContent = "↻ Refreshing...";
+      setTimeout(function () { window.location.reload(); }, 150);
+    } else if (pill) {
+      pill.classList.remove("show");
+    }
+    ptrStartY = 0;
+    ptrReady = false;
   }, { passive: false, capture: true });
 
   function bootObservers() {
@@ -262,6 +319,8 @@
 </head>
 
   <body>
+  <div id="ptr-pill">↓ Pull to Refresh</div>
+
   <div class="topbar">
     <div class="nav-left">
       {% if user %}
@@ -269,12 +328,6 @@
       {% endif %}
       <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle theme">🔆</button>
     </div>
-  </div>
-
-  <div class="brand-header">
-    <img src="/assets/afisbot.png" alt="AFISBot" />
-    <h1>{{ header_title or "AFISBot" }}</h1>
-    <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
   </div>
 
   {% if user %}
@@ -347,29 +400,37 @@
   {% endif %}
   {% endif %}
 
-  <main class="container">
-    {% block content %}{% endblock %}
+  <div class="page-scroll">
+    <div class="brand-header">
+      <img src="/assets/afisbot.png" alt="AFISBot" />
+      <h1>{{ header_title or "AFISBot" }}</h1>
+      <p class="brand-sub">24/5 Cloud Execution for <strong>GBPUSD</strong> &amp; <strong>XAUUSD</strong></p>
+    </div>
 
-    <details class="support-accordion">
-      <summary>📩 Contact Support &amp; Help</summary>
-      <div class="support-body">
-        <p>Need assistance with crypto payment verification, license activation, or MetaTrader 5 / cTrader setup?</p>
-        <ul>
-          {% if support_email %}
-          <li><strong>Official Support Email:</strong><br /><a href="mailto:{{ support_email }}">{{ support_email }}</a></li>
+    <main class="container">
+      {% block content %}{% endblock %}
+
+      <details class="support-accordion">
+        <summary>📩 Contact Support &amp; Help</summary>
+        <div class="support-body">
+          <p>Need assistance with crypto payment verification, license activation, or MetaTrader 5 / cTrader setup?</p>
+          <ul>
+            {% if support_email %}
+            <li><strong>Official Support Email:</strong><br /><a href="mailto:{{ support_email }}">{{ support_email }}</a></li>
+            {% endif %}
+            <li><strong>Response Time:</strong> Within 1–4 hours [Monday – Saturday]</li>
+            <li><em>Note: Please include your <strong>Username</strong> or <strong>Transaction Hash [TXID]</strong> in your email for faster assistance.</em></li>
+          </ul>
+          {% if whatsapp_url or telegram_url %}
+          <div class="grid-2">
+            {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="btn-secondary">💬 WhatsApp</a>{% endif %}
+            {% if telegram_url %}<a href="{{ telegram_url }}" target="_blank" rel="noopener" class="btn-secondary">✈ Telegram</a>{% endif %}
+          </div>
           {% endif %}
-          <li><strong>Response Time:</strong> Within 1–4 hours [Monday – Saturday]</li>
-          <li><em>Note: Please include your <strong>Username</strong> or <strong>Transaction Hash [TXID]</strong> in your email for faster assistance.</em></li>
-        </ul>
-        {% if whatsapp_url or telegram_url %}
-        <div class="grid-2">
-          {% if whatsapp_url %}<a href="{{ whatsapp_url }}" target="_blank" rel="noopener" class="btn-secondary">💬 WhatsApp</a>{% endif %}
-          {% if telegram_url %}<a href="{{ telegram_url }}" target="_blank" rel="noopener" class="btn-secondary">✈ Telegram</a>{% endif %}
         </div>
-        {% endif %}
-      </div>
-    </details>
-  </main>
+      </details>
+    </main>
+  </div>
 
   {% include "partials/chat_widget.html" %}
 </body>
