@@ -192,7 +192,7 @@
       <input type="hidden" name="action_type" id="pinActionType" />
       <input type="hidden" name="payload_json" id="pinPayloadJson" />
       <label class="field-label" for="adminPinInput">Enter Admin PIN</label>
-      <input type="password" name="admin_pin" id="adminPinInput" required autocomplete="off" />
+      <input type="password" name="admin_pin" id="adminPinInput" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" required autocomplete="off" />
       <button type="submit" class="btn-primary">Confirm &amp; Execute</button>
     </form>
   </div>
@@ -242,3 +242,4 @@ function submitDeleteUser() {
 })();
 </script>
 {% endblock %}
+
