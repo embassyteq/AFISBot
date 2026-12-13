@@ -4,7 +4,7 @@
   gap: 15px;
   max-width: 480px;
   margin: 0 auto;
-  padding: 5px 0 80px;
+  padding: 5px 0 30px;
 }
 
 .settings-flash {
@@ -70,20 +70,6 @@
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
-}
-
-.settings-back {
-  position: fixed;
-  left: max(20px, calc(50vw - 220px));
-  bottom: 15px;
-  z-index: 40;
-  display: inline-flex;
-  align-items: center;
-  width: auto;
-  padding: 10px 20px;
-  border-radius: 999px;
-  background: rgba(15, 17, 23, 0.94);
-  text-decoration: none;
 }
 
 #settingsPinModal {
