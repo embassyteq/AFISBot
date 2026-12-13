@@ -222,14 +222,14 @@ input:focus {
   color: var(--muted);
   font-weight: 700;
   text-decoration: underline;
-  margin-bottom: 2.5px;
+  margin-bottom: 2px;
 }
 
 .disclaimer-text {
   color: var(--muted);
-  font-size: 14px;
+  font-size: 12px;
   line-height: 1.55;
-  text-align: center;
+  text-align: justify;
   text-decoration: none;
 }
 
