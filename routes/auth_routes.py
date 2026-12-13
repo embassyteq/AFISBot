@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from routes.shared import (
-    templates, cloud, PLANS, NETWORKS, get_current_user,
+    templates, cloud, NETWORKS, get_current_user,
     make_qr_b64, get_home_win_rate, get_base_context, log_admin_action,
 )
 from utils.sec_pay_sms import get_secret, hash_pw, send_afis_email
@@ -365,3 +365,4 @@ async def renew_submit(request: Request, plan: str = Form("1"), network: str = F
     }).execute()
     log_admin_action(user["username"], "SELF_RENEWAL_SUBMITTED", user["username"], f"Submitted {30*months}-day renewal | TXID: {tx_clean} | By Who: User")
     return RedirectResponse(url="/renew?ok=Renewal+submitted+for+verification", status_code=303)
+
