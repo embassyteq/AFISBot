@@ -71,7 +71,7 @@
       <input type="hidden" name="payload_json" id="hPayloadJson" />
 
       <label class="field-label" for="hAdminPin">Enter Admin PIN</label>
-      <input type="password" name="admin_pin" id="hAdminPin" required autocomplete="off" />
+      <input type="password" name="admin_pin" id="hAdminPin" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" required autocomplete="off" />
 
       <button type="submit" class="btn-primary">🗑 Delete This Record</button>
     </form>
@@ -89,7 +89,7 @@
       <input type="hidden" name="action_type" value="burn_histories" />
       <input type="hidden" name="payload_json" value="{}" />
       <label class="field-label" for="burnPin">Enter Admin PIN</label>
-      <input type="password" name="admin_pin" id="burnPin" required autocomplete="off" />
+      <input type="password" name="admin_pin" id="burnPin" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" required autocomplete="off" />
       <button type="submit" class="btn-primary">🔥 Confirm &amp; Burn Histories</button>
     </form>
   </div>
@@ -122,3 +122,4 @@ function openBurnModal() {
 }
 </script>
 {% endblock %}
+
