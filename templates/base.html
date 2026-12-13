@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="/assets/afisbot.png" />
   <link rel="apple-touch-icon" href="/assets/afisbot.png" />
   <link rel="stylesheet" href="/static/css/home.css?v=2" />
-  <link rel="stylesheet" href="/static/css/chat_widget.css?v=6" />
+  <link rel="stylesheet" href="/static/css/chat_widget.css?v=7" />
   {% if user %}
   <link rel="stylesheet" href="/static/css/sidebar.css?v=2" />
   {% endif %}
@@ -24,6 +24,15 @@
     overflow-x: clip !important;
     -webkit-text-size-adjust: 100% !important;
     text-size-adjust: 100% !important;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
   }
   html.overlay-scroll-lock,
   body.overlay-scroll-lock,
@@ -57,6 +66,7 @@
     -webkit-user-drag: none !important;
     pointer-events: none !important;
   }
+
   #mobile-only-gate {
     display: none;
     position: fixed;
@@ -64,12 +74,11 @@
     z-index: 999999;
     align-items: center;
     justify-content: center;
-    padding: 24px;
+    padding: 25px;
     text-align: center;
     background: #0b0f17;
     color: #f8fafc;
   }
-
   body.desktop-blocked > *:not(#mobile-only-gate) {
     display: none !important;
   }
@@ -313,19 +322,19 @@
   {% if not is_expired_lic %}
   <div class="modal-backdrop" id="tgModal">
     <div class="modal-box">
-      <div class="row-between" style="margin-bottom: 12px;">
+      <div class="row-between" style="margin-bottom: 10px;">
         <strong>📲 Telegram Signal Alerts</strong>
         <button type="button" class="icon-btn" id="closeTgBtn" onclick="document.getElementById('tgModal').classList.remove('open')">✕</button>
       </div>
       {% set tg = get_telegram_links() %}
-      <div class="grid-2" style="margin-bottom: 12px;">
+      <div class="grid-2" style="margin-bottom: 10px;">
         <a href="{{ tg.telegram_bot_url or '#' }}" target="_blank" rel="noopener" class="btn-secondary">🤖 Open Bot</a>
         <a href="{{ tg.telegram_id_bot_url or '#' }}" target="_blank" rel="noopener" class="btn-secondary">🆔 Get Chat ID</a>
       </div>
       <form method="post" action="/dashboard/telegram">
         <label class="field-label" for="telegram_chat_id">Telegram Chat ID</label>
         <input type="text" id="telegram_chat_id" name="telegram_chat_id" value="{{ telegram_chat_id or '' }}" placeholder="e.g. 123456789" />
-        <p class="muted" style="margin: -6px 0 12px;">Tap Open Bot → press Start, then Get Chat ID and paste it above.</p>
+        <p class="muted" style="margin: -5px 0 10px;">Tap Open Bot → press Start, then Get Chat ID and paste it above.</p>
         <button type="submit" class="btn-primary">💾 Save Telegram ID</button>
       </form>
     </div>
