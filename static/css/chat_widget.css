@@ -196,7 +196,7 @@
 
 .afis-chat-foot {
   padding: 10px;
-  background: var(--card-bg, #0c0d10);
+  background: var(--bg, #000000);
   border-top: 1px solid var(--border, #262626);
   display: flex;
   align-items: center;
