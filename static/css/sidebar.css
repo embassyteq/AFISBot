@@ -43,7 +43,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 18px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid #262626;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+:root[data-theme="light"] .sb-header {
+  background: #ffffff;
+  border-color: #e5e7eb;
 }
 
 .sb-profile-row {
@@ -57,7 +66,7 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #8B1A2B;
+  background: #960116;
   color: #ffffff;
   font-size: 16px;
   font-weight: 700;
@@ -83,7 +92,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 150px;
+  max-width: 135px;
 }
 
 .sb-role-pill {
@@ -225,8 +234,8 @@ button.sb-btn,
 
 a.sb-btn.active,
 .sb-btn.active {
-  background: rgba(139, 26, 43, 0.25) !important;
-  border-color: #8B1A2B !important;
+  background: rgba(150, 1, 22, 0.25) !important;
+  border-color: #960116 !important;
   color: #ffffff !important;
 }
 
@@ -240,19 +249,30 @@ a.sb-btn.active,
 
 :root[data-theme="light"] a.sb-btn.active,
 :root[data-theme="light"] .sb-btn.active {
-  background: rgba(139, 26, 43, 0.12) !important;
-  border-color: #8B1A2B !important;
-  color: #8B1A2B !important;
+  background: rgba(150, 1, 22, 0.12) !important;
+  border-color: #960116 !important;
+  color: #960116 !important;
+}
+
+.sb-logout-divider {
+  margin-top: auto;
+  margin-bottom: 16px;
+  border: 0;
+  border-top: 1px solid #262626;
+  width: 100%;
+}
+
+:root[data-theme="light"] .sb-logout-divider {
+  border-top-color: #e5e7eb;
 }
 
 a.sb-logout,
 .sb-logout {
-  margin-top: auto;
   width: 100%;
   height: 44px;
-  background: rgba(139, 26, 43, 0.22) !important;
+  background: rgba(150, 1, 22, 0.22) !important;
   color: #ffb3be !important;
-  border: 1px solid rgba(139, 26, 43, 0.7) !important;
+  border: 1px solid rgba(150, 1, 22, 0.75) !important;
   border-radius: 10px;
   font-weight: 600;
   font-size: 14px;
@@ -267,8 +287,8 @@ a.sb-logout,
 
 :root[data-theme="light"] a.sb-logout,
 :root[data-theme="light"] .sb-logout {
-  background: #fee2e2 !important;
-  color: #991b1b !important;
-  border-color: #fca5a5 !important;
+  background: rgba(150, 1, 22, 0.12) !important;
+  color: #960116 !important;
+  border-color: #960116 !important;
 }
 
