@@ -1,45 +1,41 @@
-body {
-  padding-bottom: 84px;
-}
-
 .settings-wrap {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 15px;
   max-width: 480px;
   margin: 0 auto;
-  padding: 6px 0 18px;
+  padding: 5px 0 80px;
 }
 
 .settings-flash {
   margin: 0;
-  padding: 11px 13px;
-  border-radius: 12px;
+  padding: 10px 15px;
+  border-radius: 10px;
   border: 1px solid rgba(16, 185, 129, 0.45);
   background: rgba(16, 185, 129, 0.14);
-  font-size: 0.9rem;
+  font-size: 15px;
   font-weight: 600;
 }
 
 .settings-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px 14px;
-  border-radius: 14px;
+  gap: 10px;
+  padding: 15px;
+  border-radius: 15px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   background: rgba(148, 163, 184, 0.05);
 }
 
-.settings-card h2 {
-  margin: 0 0 6px;
-  font-size: 1rem;
+.settings-card h3 {
+  margin: 0 0 5px;
+  font-size: 15px;
 }
 
 .settings-card label,
 .settings-pin-box label {
-  margin-top: 4px;
-  font-size: 0.82rem;
+  margin-top: 5px;
+  font-size: 15px;
   font-weight: 600;
   opacity: 0.85;
 }
@@ -50,7 +46,7 @@ body {
 .settings-pin-box input {
   width: 100%;
   box-sizing: border-box;
-  padding: 12px 13px;
+  padding: 10px 15px;
   border-radius: 10px;
   border: 1px solid rgba(148, 163, 184, 0.28);
   background: rgba(15, 23, 42, 0.28);
@@ -59,32 +55,32 @@ body {
 }
 
 .settings-card textarea {
-  min-height: 112px;
+  min-height: 110px;
   resize: vertical;
 }
 
 .settings-btn {
   width: 100%;
-  margin-top: 8px;
-  padding: 13px 16px;
+  margin-top: 10px;
+  padding: 15px;
   border: 1px solid #960116;
-  border-radius: 12px;
+  border-radius: 10px;
   background: #960116;
   color: #ffffff;
-  font-size: 0.98rem;
+  font-size: 15px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .settings-back {
   position: fixed;
-  left: 14px;
-  bottom: 16px;
+  left: max(20px, calc(50vw - 220px));
+  bottom: 15px;
   z-index: 40;
   display: inline-flex;
   align-items: center;
   width: auto;
-  padding: 11px 18px;
+  padding: 10px 20px;
   border-radius: 999px;
   background: rgba(15, 17, 23, 0.94);
   text-decoration: none;
@@ -97,7 +93,7 @@ body {
   z-index: 950;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 15px;
   background: rgba(0, 0, 0, 0.72);
 }
 
@@ -108,11 +104,11 @@ body {
 .settings-pin-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
   max-width: 340px;
-  padding: 16px 14px;
-  border-radius: 14px;
+  padding: 15px;
+  border-radius: 15px;
   border: 1px solid rgba(148, 163, 184, 0.28);
   background: #0f1117;
   color: #f8fafc;
@@ -128,6 +124,7 @@ body {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 1rem;
+  font-size: 15px;
   cursor: pointer;
 }
+
