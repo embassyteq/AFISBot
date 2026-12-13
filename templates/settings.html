@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css">
-<link rel="stylesheet" href="/static/css/settings.css?v=11">
+<link rel="stylesheet" href="/static/css/history_admin.css?v=2">
+<link rel="stylesheet" href="/static/css/settings.css?v=12">
 <style>
   .settings-divider {
     border: 0;
     border-top: 1px solid var(--border, #262626);
-    margin: 18px 0;
+    margin: 20px 0;
     width: 100%;
   }
   .settings-danger-btn {
@@ -84,7 +84,7 @@
   <form id="sec-chat" class="settings-card js-pin-form" method="post" action="/admin/settings/clear-chat">
     <h3>💬 Support Chat Maintenance</h3>
     {% if flash and flash_section == "chat" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
-    <p class="muted" style="margin: 0 0 12px; font-size: 13px;">Permanently delete all guest and user support chat conversations from the widget.</p>
+    <p class="muted" style="margin: 0 0 10px; font-size: 15px;">Permanently delete all guest and user support chat conversations from the widget.</p>
 
     <input type="hidden" name="admin_pin" value="">
     <button class="settings-btn settings-danger-btn" type="submit">🗑️ Clear All Chat</button>
@@ -102,7 +102,7 @@
       <button type="button" class="settings-pin-close" aria-label="Close">✕</button>
     </div>
     <label for="modal_admin_pin">Admin PIN</label>
-    <input id="modal_admin_pin" type="password" inputmode="numeric" autocomplete="off">
+    <input id="modal_admin_pin" type="password" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" autocomplete="off">
     <button type="button" class="settings-btn" id="confirmPinSubmit">Confirm</button>
   </div>
 </div>
@@ -172,3 +172,4 @@
 })();
 </script>
 {% endblock %}
+
