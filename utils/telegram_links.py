@@ -15,3 +15,4 @@ def get_telegram_links() -> dict[str, str]:
         "telegram_bot_url": _normalize_tg_url("TELEGRAM_BOT_URL"),
         "telegram_id_bot_url": _normalize_tg_url("TELEGRAM_ID_BOT_URL"),
     }
+
