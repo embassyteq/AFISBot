@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css?v=3" />
+<link rel="stylesheet" href="/static/css/history_admin.css?v=4" />
 {% endblock %}
 {% block content %}
 {% if flash_ok %}
@@ -45,11 +45,7 @@
 <div class="info-banner">No admin action history recorded yet.</div>
 {% endif %}
 
-<hr class="divider" />
-
-<button type="button" class="btn-primary" onclick="openBurnModal()">🔥 Burn Histories</button>
-
-<hr class="divider" />
+<button type="button" class="btn-primary" style="margin-top: 20px;" onclick="openBurnModal()">🔥 Burn Histories</button>
 
 <div class="modal-backdrop" id="histInfoModal">
   <div class="modal-box">
