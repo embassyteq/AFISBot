@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css" />
+<link rel="stylesheet" href="/static/css/user_licence.css" />
 {% endblock %}
 {% block content %}
 <a href="/admin" class="back-pill">← Back to Admin</a>
@@ -12,113 +12,84 @@
 <div class="alert-err">{{ flash_err }}</div>
 {% endif %}
 
-<input type="text" class="search-box" id="histSearchInput" placeholder="🔍 Search by username..." oninput="filterHistory()" autocomplete="off" />
+<input type="text" class="search-box" id="userSearchInput" placeholder="🔍 Search by username..." oninput="filterUsers()" autocomplete="off" />
 
-{% if records %}
-<div class="hist-head">
-  <span>No:</span>
-  <span>Action:</span>
+<div class="user-grid-head">
+  <span>Status:</span>
   <span>User:</span>
-  <span>Date:</span>
-  <span>Time:</span>
+  <span>Uptime:</span>
   <span>Open:</span>
 </div>
 
-<div id="histRowsList">
-  {% for r in records %}
-  <div class="hist-row" data-uname="{{ r.target_user | lower }}">
-    <span class="cell-mono">{{ loop.index }}</span>
-    <span class="cell-trunc">{{ r.action_label }}</span>
-    <span class="cell-trunc">{{ r.target_user }}</span>
-    <span class="cell-mono">{{ r.date_short }}</span>
-    <span class="cell-mono">{{ r.time_hms.split(' ')[0] }}</span>
+<div id="userRowsList">
+  {% for u in users %}
+  <div class="user-row" data-uname="{{ u.username | lower }}">
+    <span class="status-txt">{{ "🟢 ACTIVE" if u.is_effectively_active else "🔴 PAUSED" }}</span>
+    <span style="word-break: break-all;">{{ u.username }}</span>
+    <span>{{ u.uptime_label }}</span>
     <button type="button" class="info-btn"
-      data-no="{{ loop.index }}"
-      data-id="{{ r.id }}"
-      data-action="{{ r.action_label }}"
-      data-user="{{ r.target_user }}"
-      data-ts="{{ r.date_full }} {{ r.time_hms }}"
-      data-details="{{ r.details }}"
-      onclick="openHistModal(this)">Info</button>
+      data-user="{{ u.username }}"
+      data-email="{{ u.email or 'N/A' }}"
+      data-status="{{ 'ACTIVE' if u.is_effectively_active else 'PAUSED' }}"
+      data-uptime="{{ u.uptime_label }}"
+      data-exp="{{ u.exp_dmy }}"
+      data-active="{{ '1' if u.license_active else '0' }}"
+      onclick="openUserModal(this)">Info</button>
   </div>
   {% endfor %}
 </div>
-{% else %}
-<div class="info-banner">No admin action history recorded yet.</div>
-{% endif %}
 
 <hr class="divider" />
 
-<button type="button" class="btn-primary" onclick="openBurnModal()">🔥 Burn Histories</button>
-
-<hr class="divider" />
-
-<div class="modal-backdrop" id="histInfoModal">
+<div class="modal-backdrop" id="userInfoModal">
   <div class="modal-box">
     <div class="row-between" style="margin-bottom: 14px;">
-      <strong>📋 Entry Info</strong>
-      <button type="button" class="icon-btn" onclick="document.getElementById('histInfoModal').classList.remove('open')">✕</button>
+      <strong>📋 Account Details</strong>
+      <button type="button" class="icon-btn" onclick="document.getElementById('userInfoModal').classList.remove('open')">✕</button>
     </div>
 
-    <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>Entry:</strong> #<span id="hNo"></span></p>
-    <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>Action:</strong> <span id="hAction"></span></p>
-    <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>User:</strong> <span id="hUser"></span></p>
-    <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>Timestamp:</strong> <span id="hTs"></span></p>
-    <p style="font-size: 13.5px; margin-bottom: 12px; word-break: break-word;"><strong>Details:</strong> <span id="hDetails"></span></p>
+    <p style="font-size: 14px; margin-bottom: 6px;"><strong>User:</strong> <span id="mUser"></span></p>
+    <p style="font-size: 14px; margin-bottom: 6px;"><strong>Email:</strong> <span id="mEmail"></span></p>
+    <p style="font-size: 14px; margin-bottom: 12px;"><strong>License:</strong> <span id="mLic"></span></p>
 
     <form method="post" action="/admin/action">
-      <input type="hidden" name="action_type" value="delete_history_one" />
-      <input type="hidden" name="payload_json" id="hPayloadJson" />
+      <input type="hidden" name="action_type" id="mActionType" />
+      <input type="hidden" name="payload_json" id="mPayloadJson" />
 
-      <label class="field-label" for="hAdminPin">Enter Admin PIN</label>
-      <input type="password" name="admin_pin" id="hAdminPin" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" required autocomplete="off" />
+      <label class="field-label" for="mAdminPin">Enter Admin PIN</label>
+      <input type="password" name="admin_pin" id="mAdminPin" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" required autocomplete="off" />
 
-      <button type="submit" class="btn-primary">🗑 Delete This Record</button>
-    </form>
-  </div>
-</div>
-
-<div class="modal-backdrop" id="burnModal">
-  <div class="modal-box">
-    <div class="row-between" style="margin-bottom: 14px;">
-      <strong>🔥 Burn All Histories</strong>
-      <button type="button" class="icon-btn" onclick="document.getElementById('burnModal').classList.remove('open')">✕</button>
-    </div>
-    <p style="font-size: 13.5px; margin-bottom: 12px;">This will permanently clear all admin history logs.</p>
-    <form method="post" action="/admin/action">
-      <input type="hidden" name="action_type" value="burn_histories" />
-      <input type="hidden" name="payload_json" value="{}" />
-      <label class="field-label" for="burnPin">Enter Admin PIN</label>
-      <input type="password" name="admin_pin" id="burnPin" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" required autocomplete="off" />
-      <button type="submit" class="btn-primary">🔥 Confirm &amp; Burn Histories</button>
+      <button type="submit" class="btn-primary" id="mSubmitBtn">⏸ Pause License</button>
     </form>
   </div>
 </div>
 
 <script>
-function filterHistory() {
-  var q = (document.getElementById("histSearchInput").value || "").trim().toLowerCase();
-  var rows = document.querySelectorAll("#histRowsList .hist-row");
+function filterUsers() {
+  var q = (document.getElementById("userSearchInput").value || "").trim().toLowerCase();
+  var rows = document.querySelectorAll("#userRowsList .user-row");
   rows.forEach(function (r) {
     var u = r.getAttribute("data-uname") || "";
     r.style.display = u.indexOf(q) !== -1 ? "grid" : "none";
   });
 }
 
-function openHistModal(btn) {
-  document.getElementById("hNo").textContent = btn.getAttribute("data-no");
-  document.getElementById("hAction").textContent = btn.getAttribute("data-action");
-  document.getElementById("hUser").textContent = btn.getAttribute("data-user");
-  document.getElementById("hTs").textContent = btn.getAttribute("data-ts");
-  document.getElementById("hDetails").textContent = btn.getAttribute("data-details");
-  document.getElementById("hPayloadJson").value = JSON.stringify({id: parseInt(btn.getAttribute("data-id"), 10)});
-  document.getElementById("hAdminPin").value = "";
-  document.getElementById("histInfoModal").classList.add("open");
-}
+function openUserModal(btn) {
+  var u = btn.getAttribute("data-user");
+  var em = btn.getAttribute("data-email");
+  var st = btn.getAttribute("data-status");
+  var up = btn.getAttribute("data-uptime");
+  var ex = btn.getAttribute("data-exp");
+  var isAct = btn.getAttribute("data-active") === "1";
 
-function openBurnModal() {
-  document.getElementById("burnPin").value = "";
-  document.getElementById("burnModal").classList.add("open");
+  document.getElementById("mUser").textContent = u;
+  document.getElementById("mEmail").textContent = em;
+  document.getElementById("mLic").textContent = st + " (" + up + " · Exp: " + ex + ")";
+  document.getElementById("mActionType").value = isAct ? "pause_user" : "activate_user";
+  document.getElementById("mPayloadJson").value = JSON.stringify({username: u});
+  document.getElementById("mAdminPin").value = "";
+  document.getElementById("mSubmitBtn").textContent = isAct ? "⏸ Pause License" : "▶️ Activate License";
+  document.getElementById("userInfoModal").classList.add("open");
 }
 </script>
 {% endblock %}
