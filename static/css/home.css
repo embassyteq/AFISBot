@@ -30,9 +30,7 @@
 body {
   background: var(--bg);
   color: var(--text);
-  max-width: 480px;
-  margin: 0 auto;
-  padding: 15px 20px 50px;
+  font-size: 14px;
   line-height: 1.5;
   position: relative;
 }
@@ -59,7 +57,7 @@ body {
   width: 35px;
   height: 35px;
   border-radius: 10px;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
@@ -92,7 +90,7 @@ body {
 
 .brand-sub {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 14px;
 }
 
 .brand-sub strong {
@@ -106,8 +104,12 @@ body {
   margin: 20px 0;
 }
 
+hr.divider + hr.divider {
+  display: none;
+}
+
 .metric-label {
-  font-size: 0.85rem;
+  font-size: 14px;
   color: var(--text);
   margin-bottom: 5px;
 }
@@ -121,7 +123,7 @@ body {
 
 .field-label {
   display: block;
-  font-size: 0.85rem;
+  font-size: 14px;
   color: var(--text);
   margin-bottom: 5px;
 }
@@ -170,7 +172,7 @@ input:focus {
 
 .forgot-note {
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.45;
   margin-bottom: 15px;
 }
@@ -183,7 +185,7 @@ input:focus {
   border: none;
   border-radius: 10px;
   font-weight: 600;
-  font-size: 15px;
+  font-size: 14px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -199,7 +201,7 @@ input:focus {
   border: 1px solid var(--border);
   border-radius: 10px;
   font-weight: 600;
-  font-size: 15px;
+  font-size: 14px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -211,7 +213,7 @@ input:focus {
 .disclaimer-box {
   text-align: center;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.55;
 }
 
@@ -225,7 +227,7 @@ input:focus {
 
 .disclaimer-text {
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.55;
   text-align: center;
   text-decoration: none;
@@ -236,12 +238,13 @@ input:focus {
   border-radius: 10px;
   background: var(--bg);
   overflow: hidden;
+  margin-top: 20px;
 }
 
 .support-accordion summary {
   list-style: none;
   padding: 15px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   display: flex;
@@ -252,14 +255,14 @@ input:focus {
 .support-accordion summary::-webkit-details-marker { display: none; }
 .support-accordion summary::before { content: "›"; font-size: 20px; line-height: 1; color: var(--muted); transition: transform 0.2s ease; }
 .support-accordion[open] summary::before { transform: rotate(90deg); }
-.support-body { padding: 0 15px 15px; font-size: 15px; color: var(--text); line-height: 1.5; }
+.support-body { padding: 0 15px 15px; font-size: 14px; color: var(--text); line-height: 1.5; }
 .support-body p { margin-bottom: 10px; }
 .support-body ul { padding-left: 20px; margin-bottom: 10px; }
 .support-body li { margin-bottom: 5px; }
 .support-body a { color: #60a5fa; text-decoration: underline; }
-.muted { color: var(--muted); font-size: 15px; }
+.muted { color: var(--muted); font-size: 14px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.alert-ok { background: #0d3b24; color: #6ee7b7; padding: 10px 15px; border-radius: 10px; margin-bottom: 15px; font-size: 15px; }
-.alert-warn { background: #3b260d; color: #fcd34d; padding: 10px 15px; border-radius: 10px; margin-bottom: 15px; font-size: 15px; }
-.alert-err { background: #3b0d14; color: #ffb3be; padding: 10px 15px; border-radius: 10px; margin-bottom: 15px; font-size: 15px; }
+.alert-ok { background: #0d3b24; color: #6ee7b7; padding: 10px 15px; border-radius: 10px; margin-bottom: 15px; font-size: 14px; }
+.alert-warn { background: #3b260d; color: #fcd34d; padding: 10px 15px; border-radius: 10px; margin-bottom: 15px; font-size: 14px; }
+.alert-err { background: #3b0d14; color: #ffb3be; padding: 10px 15px; border-radius: 10px; margin-bottom: 15px; font-size: 14px; }
 
