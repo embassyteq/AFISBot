@@ -12,6 +12,8 @@
 
 <input type="text" class="search-box" id="histSearchInput" placeholder="🔍 Search by username..." oninput="filterHistory()" autocomplete="off" />
 
+<hr class="divider" />
+
 {% if records %}
 <div class="hist-head">
   <span>No:</span>
@@ -59,11 +61,11 @@
     <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>Entry:</strong> #<span id="hNo"></span></p>
     <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>Action:</strong> <span id="hAction"></span></p>
     <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>User:</strong> <span id="hUser"></span></p>
+
     <p style="font-size: 13.5px; margin-bottom: 6px;"><strong>Timestamp:</strong> <span id="hTs"></span></p>
     <p style="font-size: 13.5px; margin-bottom: 12px; word-break: break-word;"><strong>Details:</strong> <span id="hDetails"></span></p>
 
     <form method="post" action="/admin/action">
-
       <input type="hidden" name="action_type" value="delete_history_one" />
       <input type="hidden" name="payload_json" id="hPayloadJson" />
 
