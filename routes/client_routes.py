@@ -70,6 +70,7 @@ def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
         return rec, True, "Expired [0 days remaining]", ""
     return rec, False, "Active", ""
 
+
 def _extract_trade_date(row: dict, user_zi) -> str:
     candidate_keys = [
         "created_at",
@@ -142,6 +143,7 @@ async def dashboard_page(
     profile, is_exp, lic_status, exp_warn = _get_profile_and_status(user)
     if is_exp:
         return RedirectResponse(url="/expired", status_code=303)
+
 
     is_own = bool(user.get("is_owner", False))
     show_all = is_own and (all == "1")
@@ -220,6 +222,7 @@ async def dashboard_page(
     )
     return templates.TemplateResponse("dashboard.html", ctx)
 
+
 @router.get("/expired", response_class=HTMLResponse)
 async def expired_page(request: Request):
     user = get_current_user(request)
@@ -292,6 +295,7 @@ async def save_risk(
         )
     return _dash_redirect(section="risk", ok="Risk settings updated")
 
+
 @router.post("/dashboard/broker")
 async def save_broker(
     request: Request,
@@ -353,6 +357,10 @@ async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
     )
     return _dash_redirect(section="engine", ok="Telegram Chat ID saved")
 
+@router.get("/dashboard/scan")
+async def scan_page_get():
+    return _dash_redirect(section="scan")
+
 @router.post("/dashboard/scan", response_class=HTMLResponse)
 async def run_scanner(request: Request):
     user = get_current_user(request)
@@ -368,6 +376,7 @@ async def run_scanner(request: Request):
     ai_shadow = AFISShadowClassifier()
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
     pairs_out, qualified = [], []
+
 
     for sym, (tick, d) in {
         "GBPUSD": ("GBPUSD=X", 5),
@@ -463,4 +472,5 @@ async def run_scanner(request: Request):
     return await dashboard_page(
         request, section="scan", scan_data={"best": best, "pairs": pairs_out}
     )
+
 
