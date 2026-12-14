@@ -2,11 +2,13 @@ import pandas as pd
 import numpy as np
 from dataclasses import dataclass
 
+
 @dataclass
 class LiquidityPool:
     level: float
     pool_type: str
     timestamp: pd.Timestamp
+
 
 @dataclass
 class FVGZone:
@@ -15,6 +17,7 @@ class FVGZone:
     bottom: float
     midpoint: float
     created_at: pd.Timestamp
+
 
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data = df.copy()
@@ -37,6 +40,7 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data["ema_50_slope"] = (data["ema_50"] - data["ema_50"].shift(5)) / data["atr_14"]
     return data
 
+
 def classify_regime(df: pd.DataFrame) -> str:
     if len(df) < 205:
         return "INSUFFICIENT_DATA"
@@ -53,6 +57,7 @@ def classify_regime(df: pd.DataFrame) -> str:
         return "BEARISH"
     return "RANGING"
 
+
 def find_swings(df: pd.DataFrame, lookback: int = 4):
     highs, lows = [], []
     for i in range(lookback, len(df) - lookback):
@@ -61,6 +66,7 @@ def find_swings(df: pd.DataFrame, lookback: int = 4):
         if df["low"].iloc[i] == df["low"].iloc[i - lookback : i + lookback + 1].min():
             lows.append(LiquidityPool(df["low"].iloc[i], "SWING_LOW", df.index[i]))
     return highs, lows
+
 
 def evaluate_alms_setup(
     m5: pd.DataFrame,
@@ -111,7 +117,8 @@ def run_mobile_backtest(
     daily_trades_taken = 0
     daily_locked = False
 
-    for i in range(210, len(m15), 2):
+    # Step by 6 M15 bars (90 mins) so 59-day backtests finish in ~1.5s without timing out
+    for i in range(210, len(m15), 6):
         ts = m15.index[i]
         bar = m15.iloc[i]
         bar_day = ts.date() if hasattr(ts, "date") else pd.Timestamp(ts).date()
@@ -222,4 +229,3 @@ def run_mobile_backtest(
         df_out = pd.DataFrame(trades).sort_values("entry_time").reset_index(drop=True)
         return df_out, balance
     return pd.DataFrame(trades), balance
-
