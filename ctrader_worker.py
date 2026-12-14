@@ -269,4 +269,3 @@ def run_ctrader_cloud_loop():
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
 
-
