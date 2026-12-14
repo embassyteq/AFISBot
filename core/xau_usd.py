@@ -44,44 +44,53 @@ def _classify_htf_regime(
 ) -> tuple[str, str, str]:
     h4_c = _completed(h4)
     h1_c = _completed(h1)
-    if len(h4_c) < 30 or len(h1_c) < 205:
+    if len(h4_c) < 25 or len(h1_c) < 60:
         return "RANGING", "RANGING", "RANGING"
 
-    h4_hi, h4_lo = _find_swings(h4_c, 2, 2)
-    h1_hi, h1_lo = _find_swings(h1_c, 2, 2)
-    if len(h4_hi) < 2 or len(h4_lo) < 2 or len(h1_hi) < 2 or len(h1_lo) < 2:
-        return "RANGING", "RANGING", "RANGING"
+    h4_hi, h4_lo = _find_swings(h4_c.tail(60), 2, 2)
+    h1_hi, h1_lo = _find_swings(h1_c.tail(80), 2, 2)
 
-    h4_bull = h4_hi[-1][1] > h4_hi[-2][1] and h4_lo[-1][1] > h4_lo[-2][1]
-    h4_bear = h4_hi[-1][1] < h4_hi[-2][1] and h4_lo[-1][1] < h4_lo[-2][1]
+    h4_ema50 = float(h4_c["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+    h4_close = float(h4_c["close"].iloc[-1])
+    h4_bull = h4_close > h4_ema50 and (len(h4_lo) < 2 or h4_lo[-1][1] >= h4_lo[-2][1] * 0.998)
+    h4_bear = h4_close < h4_ema50 and (len(h4_hi) < 2 or h4_hi[-1][1] <= h4_hi[-2][1] * 1.002)
     h4_state = "BULLISH" if h4_bull else ("BEARISH" if h4_bear else "RANGING")
 
-    h1_bull = h1_hi[-1][1] > h1_hi[-2][1] and h1_lo[-1][1] > h1_lo[-2][1]
-    h1_bear = h1_hi[-1][1] < h1_hi[-2][1] and h1_lo[-1][1] < h1_lo[-2][1]
-    ema200 = float(h1_c["close"].ewm(span=200, adjust=False).mean().iloc[-1])
+    h1_ema50 = float(h1_c["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+    h1_ema200 = float(h1_c["close"].ewm(span=200, adjust=False).mean().iloc[-1])
     h1_close = float(h1_c["close"].iloc[-1])
 
-    if h4_bull and (h1_bull or h1_close > ema200):
-        return "BULLISH", h4_state, "BULLISH"
-    if h4_bear and (h1_bear or h1_close < ema200):
-        return "BEARISH", h4_state, "BEARISH"
+    h1_struct_bull = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
+        h1_hi[-1][1] > h1_hi[-2][1] or h1_lo[-1][1] > h1_lo[-2][1]
+    )
+    h1_struct_bear = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
+        h1_hi[-1][1] < h1_hi[-2][1] or h1_lo[-1][1] < h1_lo[-2][1]
+    )
+
+    h1_bull = h1_close > h1_ema50 and (h1_struct_bull or h1_close > h1_ema200)
+    h1_bear = h1_close < h1_ema50 and (h1_struct_bear or h1_close < h1_ema200)
     h1_state = "BULLISH" if h1_bull else ("BEARISH" if h1_bear else "RANGING")
+
+    if h4_bull and h1_bull:
+        return "BULLISH", h4_state, h1_state
+    if h4_bear and h1_bear:
+        return "BEARISH", h4_state, h1_state
     return "RANGING", h4_state, h1_state
 
 
 def _map_liquidity(
     h4: pd.DataFrame, h1: pd.DataFrame, m15: pd.DataFrame
 ) -> dict[str, list[float]]:
-    h1_c = _completed(h1).tail(120)
-    m15_c = _completed(m15).tail(180)
+    h1_c = _completed(h1).tail(100)
+    m15_c = _completed(m15).tail(160)
     bsl, ssl = [], []
 
-    for df_tf in (_completed(h4).tail(120), h1_c):
+    for df_tf in (_completed(h4).tail(80), h1_c):
         sh, sl = _find_swings(df_tf, 2, 2)
         if sh:
-            bsl.extend([p for _, p, _ in sh[-3:]])
+            bsl.extend([p for _, p, _ in sh[-4:]])
         if sl:
-            ssl.extend([p for _, p, _ in sl[-3:]])
+            ssl.extend([p for _, p, _ in sl[-4:]])
 
     if len(m15_c) > 20 and isinstance(m15_c.index, pd.DatetimeIndex):
         idx_ny = (
@@ -98,18 +107,14 @@ def _map_liquidity(
             bsl.append(float(m15_c["high"].values[prev_mask].max()))
             ssl.append(float(m15_c["low"].values[prev_mask].min()))
 
-        asia_mask = (ny_dates == cur_day) & (ny_hours < 2)
+        asia_mask = (ny_dates == cur_day) & (ny_hours < 3)
         if asia_mask.any():
             bsl.append(float(m15_c["high"].values[asia_mask].max()))
             ssl.append(float(m15_c["low"].values[asia_mask].min()))
 
-    m15_sh, m15_sl = _find_swings(m15_c.tail(60), 2, 2)
-    for i in range(1, len(m15_sh)):
-        if abs(m15_sh[i][1] - m15_sh[i - 1][1]) <= 0.40:
-            bsl.append(max(m15_sh[i][1], m15_sh[i - 1][1]))
-    for i in range(1, len(m15_sl)):
-        if abs(m15_sl[i][1] - m15_sl[i - 1][1]) <= 0.40:
-            ssl.append(min(m15_sl[i][1], m15_sl[i - 1][1]))
+    m15_sh, m15_sl = _find_swings(m15_c.tail(80), 2, 2)
+    bsl.extend([p for _, p, _ in m15_sh[-4:]])
+    ssl.extend([p for _, p, _ in m15_sl[-4:]])
 
     return {
         "BSL": sorted(set(round(x, 2) for x in bsl)),
@@ -119,33 +124,33 @@ def _map_liquidity(
 def _detect_m15_trigger(
     m15: pd.DataFrame, regime: str, liq: dict[str, list[float]]
 ) -> tuple[str | None, float | None, object]:
-    m15_c = _completed(m15).tail(25)
-    if len(m15_c) < 10:
+    m15_c = _completed(m15).tail(32)
+    if len(m15_c) < 12:
         return None, None, None
 
-    recent = m15_c.tail(6)
+    recent = m15_c.tail(10)
     last_close = float(recent["close"].iloc[-1])
 
+    # 1. Primary: Liquidity-Sweep Reversal (sweep of SSL/BSL + reclaim close)
     if regime == "BULLISH":
+        sweep_low = float(recent["low"].min())
         for lvl in liq["SSL"]:
-            sweep_low = float(recent["low"].min())
             if sweep_low < lvl and last_close > lvl:
-                sweep_ts = recent["low"].idxmin()
-                return "LBMST_SWEEP_REVERSAL", sweep_low, sweep_ts
+                return "LBMST_SWEEP_REVERSAL", sweep_low, recent["low"].idxmin()
 
     elif regime == "BEARISH":
+        sweep_high = float(recent["high"].max())
         for lvl in liq["BSL"]:
-            sweep_high = float(recent["high"].max())
             if sweep_high > lvl and last_close < lvl:
-                sweep_ts = recent["high"].idxmax()
-                return "LBMST_SWEEP_REVERSAL", sweep_high, sweep_ts
+                return "LBMST_SWEEP_REVERSAL", sweep_high, recent["high"].idxmax()
 
+    # 2. Secondary: Trend Continuation (M15 BOS + pullback toward prior swing)
     sh, sl = _find_swings(m15_c, 2, 2)
     if regime == "BULLISH" and len(sh) >= 2 and len(sl) >= 1:
-        if last_close > sh[-1][1] and float(recent["low"].min()) <= sh[-2][1]:
+        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0015:
             return "LBMST_CONTINUATION", float(sl[-1][1]), sl[-1][2]
     elif regime == "BEARISH" and len(sl) >= 2 and len(sh) >= 1:
-        if last_close < sl[-1][1] and float(recent["high"].max()) >= sl[-2][1]:
+        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.9985:
             return "LBMST_CONTINUATION", float(sh[-1][1]), sh[-1][2]
 
     return None, None, None
@@ -154,7 +159,7 @@ def _detect_m15_trigger(
 def _detect_m5_entry(
     m5: pd.DataFrame, direction: str, sweep_extreme: float
 ) -> dict | None:
-    m5_c = _completed(m5).tail(30).copy()
+    m5_c = _completed(m5).tail(40).copy()
     if len(m5_c) < 20:
         return None
 
@@ -163,52 +168,62 @@ def _detect_m5_entry(
     if np.isnan(atr_now) or atr_now <= 0:
         return None
 
-    sh, sl = _find_swings(m5_c.iloc[:-3], 2, 2)
-    if not sh or not sl:
-        return None
-
-    for idx in range(len(m5_c) - 6, len(m5_c) - 2):
+    # Scan recent displacement + MSS + FVG within last 12 M5 candles (1 hour window)
+    start_idx = max(4, len(m5_c) - 14)
+    for idx in range(len(m5_c) - 4, start_idx - 1, -1):
         c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
         body = abs(float(c2["close"]) - float(c2["open"]))
         rng = float(c2["high"]) - float(c2["low"])
-        if rng <= 0 or body < 1.2 * float(c2["atr"]) or (body / rng) < 0.65:
+        c2_atr = float(c2["atr"]) if not np.isnan(c2["atr"]) else atr_now
+        if rng <= 0 or body < 0.95 * c2_atr or (body / rng) < 0.55:
             continue
 
+        prior_window = m5_c.iloc[max(0, idx - 6) : idx + 1]
         if direction == "BUY":
+            internal_hi = float(prior_window["high"].max())
             if (
                 c2["close"] > c2["open"]
-                and c2["close"] > sh[-1][1]
+                and float(c2["close"]) > internal_hi
                 and float(c3["low"]) > float(c1["high"])
             ):
                 fvg_lo, fvg_hi = float(c1["high"]), float(c3["low"])
-                if (fvg_hi - fvg_lo) < 0.25 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.15 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
-                local_lo = float(m5_c.iloc[max(0, idx - 2) : idx + 2]["low"].min())
-                anchor_low = min(sweep_extreme, local_lo)
+                local_lo = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
+                # Prefer tight M5 sweep anchor if M15 sweep was > $7.50 away
+                anchor_low = (
+                    min(sweep_extreme, local_lo)
+                    if abs(((fvg_lo + fvg_hi) / 2.0) - min(sweep_extreme, local_lo)) <= 7.50
+                    else local_lo
+                )
                 if after["low"].min() < anchor_low or after["close"].min() < fvg_lo:
                     continue
-                last_bar = m5_c.iloc[-1]
-                if float(last_bar["low"]) <= fvg_hi and float(last_bar["close"]) >= fvg_lo:
+                # Valid if price retraced into the FVG zone in the last 3 completed M5 bars
+                if float(after.tail(3)["low"].min()) <= fvg_hi and float(m5_c["close"].iloc[-1]) >= fvg_lo:
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     return {"entry": mid, "atr": atr_now, "sweep_anchor": anchor_low}
 
         elif direction == "SELL":
+            internal_lo = float(prior_window["low"].min())
             if (
                 c2["close"] < c2["open"]
-                and c2["close"] < sl[-1][1]
+                and float(c2["close"]) < internal_lo
                 and float(c3["high"]) < float(c1["low"])
             ):
                 fvg_lo, fvg_hi = float(c3["high"]), float(c1["low"])
-                if (fvg_hi - fvg_lo) < 0.25 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.15 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
-                local_hi = float(m5_c.iloc[max(0, idx - 2) : idx + 2]["high"].max())
-                anchor_high = max(sweep_extreme, local_hi)
+                local_hi = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
+                anchor_high = (
+                    max(sweep_extreme, local_hi)
+                    if abs(max(sweep_extreme, local_hi) - ((fvg_lo + fvg_hi) / 2.0)) <= 7.50
+                    else local_hi
+                )
                 if after["high"].max() > anchor_high or after["close"].max() > fvg_hi:
                     continue
-                last_bar = m5_c.iloc[-1]
-                if float(last_bar["high"]) >= fvg_lo and float(last_bar["close"]) <= fvg_hi:
+                if float(after.tail(3)["high"].max()) >= fvg_lo and float(m5_c["close"].iloc[-1]) <= fvg_hi:
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     return {"entry": mid, "atr": atr_now, "sweep_anchor": anchor_high}
     return None
@@ -279,7 +294,7 @@ def evaluate_xauusd_setup(
         }
 
     atr_m5 = m5_setup["atr"]
-    buffer = round(max(0.20, 0.25 * atr_m5), 2)
+    buffer = round(max(0.20, 0.20 * atr_m5), 2)
     entry = m5_setup["entry"]
     anchor = m5_setup["sweep_anchor"]
 
@@ -314,3 +329,4 @@ def evaluate_xauusd_setup(
         "h4": h4_state,
         "h1": h1_state,
     }
+
