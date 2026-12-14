@@ -128,14 +128,19 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
     recent_m5 = m5.tail(3)
     entry = fvg.midpoint
     buffer = 0.20 * mss["atr"]
-    max_sl_dist = 0.0020 if entry < 50.0 else 8.0
+    is_fx = entry < 50.0
+    min_sl_dist = 0.0010 if is_fx else 3.0
+    max_sl_dist = 0.0020 if is_fx else 8.0
 
     if direction == "BUY":
         ok = any((r["low"] <= fvg.top and r["close"] >= fvg.bottom and r["close"] > r["open"]) for _, r in recent_m5.iterrows())
         sl = sweep["sweep_extreme"] - buffer
         risk_dist = entry - sl
         if risk_dist > max_sl_dist:
-            return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL too wide > max cap)"}
+            return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > max cap)"}
+        if 0 < risk_dist < min_sl_dist:
+            risk_dist = min_sl_dist
+            sl = entry - risk_dist
         valid_targets = sorted([h.level for h in highs if (h.level - entry) >= floor_min_rr * risk_dist]) if risk_dist > 0 else []
         raw_tp = valid_targets[0] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
         reward_dist = raw_tp - entry
@@ -144,7 +149,10 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
         sl = sweep["sweep_extreme"] + buffer
         risk_dist = sl - entry
         if risk_dist > max_sl_dist:
-            return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL too wide > max cap)"}
+            return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > max cap)"}
+        if 0 < risk_dist < min_sl_dist:
+            risk_dist = min_sl_dist
+            sl = entry + risk_dist
         valid_targets = sorted([l.level for l in lows if (entry - l.level) >= floor_min_rr * risk_dist], reverse=True) if risk_dist > 0 else []
         raw_tp = valid_targets[0] if valid_targets else min([l.level for l in lows if l.level < entry], default=0.0)
         reward_dist = entry - raw_tp
