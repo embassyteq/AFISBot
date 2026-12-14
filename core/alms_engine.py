@@ -63,6 +63,8 @@ def find_swings(df: pd.DataFrame, lookback: int = 5):
             lows.append(LiquidityPool(df["low"].iloc[i], "SWING_LOW", df.index[i]))
     return highs, lows
 
+
+
 def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, min_rr: float = 2.0) -> dict:
     max_tier_rr = max(2, min(5, int(math.floor(float(min_rr or 2.0) + 1e-9))))
     floor_min_rr = 2.0
@@ -125,6 +127,8 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
     if not fvg:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
 
+
+
     recent_m5 = m5.tail(3)
     entry = fvg.midpoint
     buffer = 0.25 * mss["atr"]
@@ -133,14 +137,14 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
         sl = sweep["sweep_extreme"] - buffer
         risk_dist = entry - sl
         valid_targets = sorted([h.level for h in highs if (h.level - entry) >= floor_min_rr * risk_dist]) if risk_dist > 0 else []
-        raw_tp = valid_targets[0] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
+        raw_tp = valid_targets[-1] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
         reward_dist = raw_tp - entry
     else:
         ok = any((r["high"] >= fvg.bottom and r["close"] <= fvg.top and r["close"] < r["open"]) for _, r in recent_m5.iterrows())
         sl = sweep["sweep_extreme"] + buffer
         risk_dist = sl - entry
         valid_targets = sorted([l.level for l in lows if (entry - l.level) >= floor_min_rr * risk_dist], reverse=True) if risk_dist > 0 else []
-        raw_tp = valid_targets[0] if valid_targets else min([l.level for l in lows if l.level < entry], default=0.0)
+        raw_tp = valid_targets[-1] if valid_targets else min([l.level for l in lows if l.level < entry], default=0.0)
         reward_dist = entry - raw_tp
 
     if not ok or risk_dist <= 0 or reward_dist <= 0:
@@ -155,53 +159,97 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
     tp = (entry + rr * risk_dist) if direction == "BUY" else (entry - rr * risk_dist)
 
     return {
-        "signal": {"direction": direction, "entry": entry, "sl": sl, "tp": tp, "rr": rr},
+        "signal": {"direction": direction, "entry": entry, "sl": sl, "tp": tp, "rr": rr, "fvg_time": fvg.created_at},
         "h4": reg_h4,
         "h1": reg_h1,
         "stage": f"QUALIFIED {direction} SETUP (1:{selected_tier_rr} R:R)",
     }
 
-def run_mobile_backtest(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, risk_pct: float, min_rr: float, start_bal: float = 10000.0):
+def run_mobile_backtest(
+    m5: pd.DataFrame,
+    m15: pd.DataFrame,
+    h1: pd.DataFrame,
+    h4: pd.DataFrame,
+    risk_pct: float,
+    min_rr: float,
+    start_bal: float = 10000.0,
+    max_daily_trades: int = 5,
+    max_open_trades: int = 5,
+    daily_loss_limit_pct: float = 100.0,
+):
+    eff_risk_pct = max(0.0, min(50.0, float(risk_pct or 0.0)))
+    cap_daily = max(1, min(5, int(max_daily_trades))) if int(max_daily_trades or 0) > 0 else 5
+    cap_open = max(1, min(5, int(max_open_trades))) if int(max_open_trades or 0) > 0 else 5
+    cap_dd_pct = max(0.0, min(100.0, float(daily_loss_limit_pct or 0.0)))
+
     balance = start_bal
     trades = []
-    active_trade = None
+    open_trades = []
+    taken_fvg_times = set()
+
+    current_day = None
+    day_start_bal = start_bal
+    daily_trades_taken = 0
+    daily_locked = False
 
     for i in range(210, len(m15), 2):
         ts = m15.index[i]
         bar = m15.iloc[i]
+        bar_day = ts.date() if hasattr(ts, "date") else pd.Timestamp(ts).date()
 
-        if active_trade:
-            risk_d = active_trade["risk_dist"]
-            if active_trade["direction"] == "BUY":
-                if not active_trade["be_moved"] and bar["high"] >= active_trade["entry"] + (1.5 * risk_d):
-                    active_trade["sl"] = active_trade["entry"]
-                    active_trade["be_moved"] = True
-                hit_sl = bar["low"] <= active_trade["sl"]
-                hit_tp = bar["high"] >= active_trade["tp"]
+        if current_day != bar_day:
+            current_day = bar_day
+            day_start_bal = balance
+            daily_trades_taken = 0
+            daily_locked = False
+
+        still_open = []
+        for tr in open_trades:
+            risk_d = tr["risk_dist"]
+            if tr["direction"] == "BUY":
+                if not tr["be_moved"] and bar["high"] >= tr["entry"] + (1.5 * risk_d):
+                    tr["sl"] = tr["entry"]
+                    tr["be_moved"] = True
+                hit_sl = bar["low"] <= tr["sl"]
+                hit_tp = bar["high"] >= tr["tp"]
             else:
-                if not active_trade["be_moved"] and bar["low"] <= active_trade["entry"] - (1.5 * risk_d):
-                    active_trade["sl"] = active_trade["entry"]
-                    active_trade["be_moved"] = True
-                hit_sl = bar["high"] >= active_trade["sl"]
-                hit_tp = bar["low"] <= active_trade["tp"]
+                if not tr["be_moved"] and bar["low"] <= tr["entry"] - (1.5 * risk_d):
+                    tr["sl"] = tr["entry"]
+                    tr["be_moved"] = True
+                hit_sl = bar["high"] >= tr["sl"]
+                hit_tp = bar["low"] <= tr["tp"]
 
             if hit_sl or hit_tp:
                 if hit_tp:
-                    pnl = active_trade["risk_amt"] * active_trade["rr"]
+                    pnl = tr["risk_amt"] * tr["rr"]
                     res_lbl = "TP"
-                elif active_trade["be_moved"]:
+                elif tr["be_moved"]:
                     pnl = 0.0
                     res_lbl = "BE"
                 else:
-                    pnl = -active_trade["risk_amt"]
+                    pnl = -tr["risk_amt"]
                     res_lbl = "SL"
                 balance += pnl
-                active_trade["exit_time"] = ts
-                active_trade["result"] = res_lbl
-                active_trade["pnl"] = round(pnl, 2)
-                active_trade["balance"] = round(balance, 2)
-                trades.append(active_trade)
-                active_trade = None
+                tr["exit_time"] = ts
+                tr["result"] = res_lbl
+                tr["pnl"] = round(pnl, 2)
+                tr["balance"] = round(balance, 2)
+                trades.append(tr)
+            else:
+                still_open.append(tr)
+        open_trades = still_open
+
+        if cap_dd_pct > 0 and day_start_bal > 0:
+            dd_pct = ((day_start_bal - balance) / day_start_bal) * 100.0
+            if dd_pct >= cap_dd_pct:
+                daily_locked = True
+
+        if (
+            eff_risk_pct <= 0
+            or daily_locked
+            or daily_trades_taken >= cap_daily
+            or len(open_trades) >= cap_open
+        ):
             continue
 
         res = evaluate_alms_setup(
@@ -213,7 +261,12 @@ def run_mobile_backtest(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
         )
         if res["signal"]:
             sig = res["signal"]
-            active_trade = {
+            fvg_key = sig.get("fvg_time")
+            if fvg_key in taken_fvg_times:
+                continue
+            taken_fvg_times.add(fvg_key)
+            daily_trades_taken += 1
+            open_trades.append({
                 "entry_time": ts,
                 "direction": sig["direction"],
                 "entry": sig["entry"],
@@ -222,8 +275,13 @@ def run_mobile_backtest(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
                 "rr": sig["rr"],
                 "risk_dist": abs(sig["entry"] - sig["sl"]),
                 "be_moved": False,
-                "risk_amt": balance * (risk_pct / 100.0),
-            }
+                "risk_amt": balance * (eff_risk_pct / 100.0),
+            })
 
+    if trades:
+        df_out = pd.DataFrame(trades).sort_values("entry_time").reset_index(drop=True)
+        return df_out, balance
     return pd.DataFrame(trades), balance
+
+
 
