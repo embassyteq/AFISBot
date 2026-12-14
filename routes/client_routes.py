@@ -70,8 +70,6 @@ def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
         return rec, True, "Expired [0 days remaining]", ""
     return rec, False, "Active", ""
 
-
-
 def _extract_trade_date(row: dict, user_zi) -> str:
     candidate_keys = [
         "created_at",
@@ -144,8 +142,6 @@ async def dashboard_page(
     profile, is_exp, lic_status, exp_warn = _get_profile_and_status(user)
     if is_exp:
         return RedirectResponse(url="/expired", status_code=303)
-
-
 
     is_own = bool(user.get("is_owner", False))
     show_all = is_own and (all == "1")
@@ -224,8 +220,6 @@ async def dashboard_page(
     )
     return templates.TemplateResponse("dashboard.html", ctx)
 
-
-
 @router.get("/expired", response_class=HTMLResponse)
 async def expired_page(request: Request):
     user = get_current_user(request)
@@ -298,8 +292,6 @@ async def save_risk(
         )
     return _dash_redirect(section="risk", ok="Risk settings updated")
 
-
-
 @router.post("/dashboard/broker")
 async def save_broker(
     request: Request,
@@ -349,6 +341,25 @@ async def save_broker(
     )
     return _dash_redirect(section="broker", ok="Keys saved for worker check")
 
+@router.post("/dashboard/demo-test")
+async def trigger_demo_test(request: Request, symbol: str = Form("GBPUSD")):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/", status_code=303)
+    profile, _, _, _ = _get_profile_and_status(user)
+    if profile.get("ctrader_is_live"):
+        return _dash_redirect(section="broker", warn="Demo test is blocked on Live accounts")
+    sym_clean = "XAUUSD" if str(symbol).strip().upper() == "XAUUSD" else "GBPUSD"
+    cloud.update_user_settings(
+        user["username"],
+        {"ctrader_status_msg": f"DEMO_TEST:{sym_clean}"},
+        is_owner=bool(user.get("is_owner", False)),
+    )
+    return _dash_redirect(
+        section="broker",
+        ok=f"Queued {sym_clean} demo roundtrip test — worker will execute & close within 60s",
+    )
+
 @router.post("/dashboard/telegram")
 async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
     user = get_current_user(request)
@@ -383,8 +394,6 @@ async def run_scanner(request: Request):
     ai_shadow = AFISShadowClassifier()
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
     pairs_out, qualified = [], []
-
-
 
     for sym, (tick, d) in {
         "GBPUSD": ("GBPUSD=X", 5),
@@ -490,6 +499,4 @@ async def run_scanner(request: Request):
     return await dashboard_page(
         request, section="scan", scan_data={"best": best, "pairs": pairs_out}
     )
-
-
 
