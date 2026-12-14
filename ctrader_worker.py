@@ -22,12 +22,14 @@ logging.basicConfig(
     force=True,
 )
 
+
 def _is_market_weekend(now_utc: datetime) -> bool:
     return (
         (now_utc.weekday() == 4 and now_utc.hour >= 21)
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
+
 
 def _send_closed_trade_telegram(
     chat_id: str,
@@ -102,7 +104,7 @@ def scan_public_market_signals(
             if any(len(df) < 50 for df in (m5, m15, h1, h4)):
                 continue
 
-            sig = evaluate_alms_setup(m5, m15, h1, h4, min_rr=2.0).get("signal")
+            sig = evaluate_alms_setup(m5, m15, h1, h4, min_rr=5.0).get("signal")
             if not sig:
                 continue
             ai_prob = float(
@@ -128,7 +130,7 @@ def scan_public_market_signals(
                     rr=sig["rr"],
                     lots=0.0,
                     ai_prob=ai_prob,
-                    username=rec["username"],
+                    username="AFISBot",
                     is_live=False,
                     chat_id=rec["chat_id"],
                 ):
@@ -152,6 +154,7 @@ def _compute_realized_rr(row: dict, net_pnl: float) -> float | None:
         return round(net_pnl / risk_usd, 2)
     except Exception:
         return None
+
 
 def sync_closed_ctrader_trades(
     cloud: AFISCloudSync,
@@ -273,6 +276,7 @@ def run_ctrader_cloud_loop():
         except Exception as loop_err:
             logging.error(f"Worker cycle error: {loop_err}")
             time.sleep(15)
+
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
