@@ -44,17 +44,17 @@ def classify_regime(df: pd.DataFrame) -> str:
     data = compute_indicators(df)
     latest = data.iloc[-1]
     atr_mean = data["atr_14"].tail(50).mean()
-    if latest["atr_14"] > atr_mean * 3.0 or latest["atr_14"] < atr_mean * 0.35:
+    if latest["atr_14"] > atr_mean * 3.2 or latest["atr_14"] < atr_mean * 0.30:
         return "UNSUITABLE"
-    if latest["adx_14"] < 18 or latest["ema_sep_atr"] < 0.45:
+    if latest["adx_14"] < 16 or latest["ema_sep_atr"] < 0.35:
         return "RANGING"
-    if latest["close"] > latest["ema_50"] > latest["ema_200"] and latest["ema_50_slope"] > 0.12:
+    if latest["close"] > latest["ema_50"] > latest["ema_200"] and latest["ema_50_slope"] > 0.08:
         return "BULLISH"
-    if latest["close"] < latest["ema_50"] < latest["ema_200"] and latest["ema_50_slope"] < -0.12:
+    if latest["close"] < latest["ema_50"] < latest["ema_200"] and latest["ema_50_slope"] < -0.08:
         return "BEARISH"
     return "RANGING"
 
-def find_swings(df: pd.DataFrame, lookback: int = 5):
+def find_swings(df: pd.DataFrame, lookback: int = 4):
     highs, lows = [], []
     for i in range(lookback, len(df) - lookback):
         if df["high"].iloc[i] == df["high"].iloc[i - lookback : i + lookback + 1].max():
@@ -68,22 +68,26 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
     floor_min_rr = 2.0
     reg_h4 = classify_regime(h4)
     reg_h1 = classify_regime(h1)
-    if reg_h4 == "BULLISH" and reg_h1 == "BULLISH":
+    if reg_h4 == "BULLISH" and reg_h1 in ("BULLISH", "RANGING"):
         direction, side = "BUY", "BULLISH"
-    elif reg_h4 == "BEARISH" and reg_h1 == "BEARISH":
+    elif reg_h4 == "BEARISH" and reg_h1 in ("BEARISH", "RANGING"):
+        direction, side = "SELL", "BEARISH"
+    elif reg_h1 == "BULLISH" and reg_h4 != "BEARISH":
+        direction, side = "BUY", "BULLISH"
+    elif reg_h1 == "BEARISH" and reg_h4 != "BULLISH":
         direction, side = "SELL", "BEARISH"
     else:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": "Waiting H4+H1 Alignment"}
 
     m15_ind = compute_indicators(m15)
-    highs, lows = find_swings(m15_ind, lookback=5)
+    highs, lows = find_swings(m15_ind, lookback=4)
     if len(highs) < 2 or len(lows) < 2:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": "Mapping M15 Swings"}
 
     sweep = None
     pools = lows if side == "BULLISH" else highs
     for pool in reversed(pools):
-        for idx, row in m15_ind.tail(15).iterrows():
+        for idx, row in m15_ind.tail(20).iterrows():
             if idx <= pool.timestamp:
                 continue
             if side == "BULLISH" and row["low"] < pool.level and row["close"] > pool.level:
@@ -99,12 +103,12 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
 
     opposing_level = highs[-1].level if side == "BULLISH" else lows[-1].level
     mss = None
-    for idx, row in m15_ind.tail(8).iterrows():
+    for idx, row in m15_ind.tail(10).iterrows():
         if idx < sweep["time"]:
             continue
         rng = row["high"] - row["low"]
         body = abs(row["close"] - row["open"])
-        if rng > 0 and body >= 1.1 * row["atr_14"] and (body / rng) >= 0.58:
+        if rng > 0 and body >= 0.95 * row["atr_14"] and (body / rng) >= 0.52:
             if (side == "BULLISH" and row["close"] > opposing_level) or (side == "BEARISH" and row["close"] < opposing_level):
                 mss = {"time": idx, "atr": row["atr_14"]}
                 break
@@ -112,25 +116,25 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Sweep Found -> Waiting Displacement MSS"}
 
     fvg = None
-    for i in range(len(m15_ind) - 3, max(len(m15_ind) - 10, 1), -1):
+    for i in range(len(m15_ind) - 3, max(len(m15_ind) - 12, 1), -1):
         c1, c3 = m15_ind.iloc[i], m15_ind.iloc[i + 2]
         if m15_ind.index[i + 2] < mss["time"]:
             continue
-        if side == "BULLISH" and c3["low"] > c1["high"] and (c3["low"] - c1["high"]) >= 0.25 * c3["atr_14"]:
+        if side == "BULLISH" and c3["low"] > c1["high"] and (c3["low"] - c1["high"]) >= 0.20 * c3["atr_14"]:
             fvg = FVGZone("BULLISH", c3["low"], c1["high"], (c3["low"] + c1["high"]) / 2, m15_ind.index[i + 2])
             break
-        if side == "BEARISH" and c3["high"] < c1["low"] and (c1["low"] - c3["high"]) >= 0.25 * c3["atr_14"]:
+        if side == "BEARISH" and c3["high"] < c1["low"] and (c1["low"] - c3["high"]) >= 0.20 * c3["atr_14"]:
             fvg = FVGZone("BEARISH", c1["low"], c3["high"], (c1["low"] + c3["high"]) / 2, m15_ind.index[i + 2])
             break
     if not fvg:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
 
-    recent_m5 = m5.tail(3)
+    recent_m5 = m5.tail(5)
     entry = fvg.midpoint
-    buffer = 0.20 * mss["atr"]
+    buffer = 0.15 * mss["atr"]
     is_fx = entry < 50.0
-    min_sl_dist = 0.0010 if is_fx else 3.0
-    max_sl_dist = 0.0020 if is_fx else 8.0
+    min_sl_dist = 0.0008 if is_fx else max(3.5, 0.5 * mss["atr"])
+    max_sl_dist = 0.0028 if is_fx else max(22.0, 2.4 * mss["atr"])
 
     if direction == "BUY":
         ok = any((r["low"] <= fvg.top and r["close"] >= fvg.bottom and r["close"] > r["open"]) for _, r in recent_m5.iterrows())
