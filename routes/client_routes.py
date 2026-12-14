@@ -1,3 +1,5 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
 import pandas as pd
@@ -18,6 +20,7 @@ from ai.setup_classifier import AFISShadowClassifier
 
 router = APIRouter()
 
+
 def _dash_redirect(section: str = "", ok: str = "", warn: str = "") -> RedirectResponse:
     params = []
     if section:
@@ -29,6 +32,7 @@ def _dash_redirect(section: str = "", ok: str = "", warn: str = "") -> RedirectR
     qs = f"?{'&'.join(params)}" if params else ""
     anchor = f"#sec-{section}" if section else ""
     return RedirectResponse(url=f"/dashboard{qs}{anchor}", status_code=303)
+
 
 def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
     uname = user["username"]
@@ -105,6 +109,7 @@ def _extract_trade_date(row: dict, user_zi) -> str:
         return sval
     return "-"
 
+
 def _compute_trade_rr_display(row: dict) -> str:
     try:
         entry = float(row.get("entry_price") or 0.0)
@@ -125,6 +130,7 @@ def _compute_trade_rr_display(row: dict) -> str:
         except Exception:
             return f"1:{raw_rr}"
     return "-"
+
 
 def _format_journal_result(status_up: str, pnl_val: float | None) -> tuple[str, bool, bool]:
     if status_up == "OPEN":
@@ -156,6 +162,7 @@ def _build_execution_notice(cfg: dict, raw_status: str, status_msg: str) -> str:
     if status_msg:
         return status_msg
     return "Connected and scanning GBPUSD & XAUUSD — waiting for all 4 ALMS steps to align."
+
 
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard_page(
@@ -259,6 +266,7 @@ async def dashboard_page(
     )
     return templates.TemplateResponse("dashboard.html", ctx)
 
+
 @router.get("/expired", response_class=HTMLResponse)
 async def expired_page(request: Request):
     user = get_current_user(request)
@@ -300,6 +308,7 @@ async def toggle_engine(request: Request, bot_running: str = Form("1")):
         ok="Engine started" if running else "Engine paused",
     )
 
+
 @router.post("/dashboard/risk")
 async def save_risk(
     request: Request,
@@ -330,6 +339,7 @@ async def save_risk(
             new_cfg["bot_running"], new_cfg["risk_per_trade_pct"]
         )
     return _dash_redirect(section="risk", ok="Risk settings updated")
+
 
 @router.post("/dashboard/broker")
 async def save_broker(
@@ -399,6 +409,7 @@ async def trigger_demo_test(request: Request, symbol: str = Form("GBPUSD")):
         ok=f"Queued {sym_clean} demo roundtrip test — worker will execute & close within 60s",
     )
 
+
 @router.post("/dashboard/telegram")
 async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
     user = get_current_user(request)
@@ -411,9 +422,138 @@ async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
     )
     return _dash_redirect(section="engine", ok="Telegram Chat ID saved")
 
+
 @router.get("/dashboard/scan")
 async def scan_page_get():
     return _dash_redirect(section="scan")
+
+
+def _scan_single_pair_sync(
+    sym: str,
+    tick: str,
+    digits: int,
+    scan_risk: float,
+    scan_rr: float,
+    scan_daily_cap: int,
+    scan_open_cap: int,
+    scan_daily_loss: float,
+    ai_shadow: AFISShadowClassifier,
+    user_zi,
+) -> tuple[dict, dict | None]:
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    cols = ["open", "high", "low", "close"]
+    ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
+
+    r5 = yf.download(
+        tick, period="59d", interval="5m", auto_adjust=True, progress=False, timeout=20
+    )
+    r1 = yf.download(
+        tick, period="120d", interval="1h", auto_adjust=True, progress=False, timeout=20
+    )
+    if r5 is None or r5.empty or r1 is None or r1.empty:
+        return (
+            {
+                "sym": sym,
+                "price": "-",
+                "h4": "N/A",
+                "h1": "N/A",
+                "stage": "Market feed unavailable",
+                "ai_prob": 0.0,
+                "bt_count": 0,
+                "bt_net": "0.00",
+                "bt_wr": 0.0,
+                "bt_rows": [],
+            },
+            None,
+        )
+
+    if isinstance(r5.columns, pd.MultiIndex):
+        r5.columns = r5.columns.get_level_values(0)
+    if isinstance(r1.columns, pd.MultiIndex):
+        r1.columns = r1.columns.get_level_values(0)
+
+    m5 = r5.rename(columns=ren)[cols].dropna()
+    h1 = r1.rename(columns=ren)[cols].dropna()
+    m15 = m5.resample("15min").agg(agg).dropna()
+    h4 = h1.resample("4h").agg(agg).dropna()
+
+    ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr, symbol=sym)
+    rr_in = ev["signal"]["rr"] if ev["signal"] else scan_rr
+    ai_p = ai_shadow.score_setup(m15, h1, h4, rr_in)["ai_win_prob"]
+    t_df, bal = run_mobile_backtest(
+        m5,
+        m15,
+        h1,
+        h4,
+        scan_risk,
+        scan_rr,
+        max_daily_trades=scan_daily_cap,
+        max_open_trades=scan_open_cap,
+        daily_loss_limit_pct=scan_daily_loss,
+        symbol=sym,
+        ai_classifier=ai_shadow,
+    )
+    net = round(bal - 10000.0, 2)
+    wr = (
+        round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1)
+        if not t_df.empty
+        else 0.0
+    )
+
+    bt_rows = []
+    if not t_df.empty:
+        df_fmt = t_df.copy()
+        if "entry_time" in df_fmt.columns:
+            et = pd.to_datetime(df_fmt["entry_time"], utc=True, errors="coerce")
+            df_fmt["entry_time"] = (
+                et.dt.tz_convert(user_zi)
+                .dt.strftime("%Y-%m-%d %H:%M %Z")
+                .fillna(df_fmt["entry_time"].astype(str))
+            )
+        for _, row in df_fmt.iterrows():
+            pnl_val = float(row.get("pnl", 0))
+            rr_fmt = f"{float(row.get('rr', 2.0)):g}"
+            bt_rows.append(
+                {
+                    "entry_time": str(row.get("entry_time", "")),
+                    "direction": str(row.get("direction", "")),
+                    "entry": f"{float(row.get('entry', 0)):.{digits}f}",
+                    "sl": f"{float(row.get('sl', 0)):.{digits}f}",
+                    "tp": f"{float(row.get('tp', 0)):.{digits}f}",
+                    "rr": rr_fmt,
+                    "result": str(row.get("result", "")),
+                    "pnl": f"{pnl_val:+,.2f}",
+                    "is_win": pnl_val > 0,
+                    "is_loss": pnl_val < 0,
+                }
+            )
+
+    pair_card = {
+        "sym": sym,
+        "price": f"{m5['close'].iloc[-1]:.{digits}f}",
+        "h4": ev.get("h4", "N/A"),
+        "h1": ev.get("h1", "N/A"),
+        "stage": ev.get("stage", "Scanning"),
+        "ai_prob": ai_p,
+        "bt_count": len(t_df),
+        "bt_net": f"{net:,.2f}",
+        "bt_wr": wr,
+        "bt_rows": bt_rows,
+    }
+    qual = None
+    if ev.get("signal"):
+        s = ev["signal"]
+        qual = {
+            "sym": sym,
+            "direction": s["direction"],
+            "rr": f"{float(s['rr']):g}",
+            "ai_prob": ai_p,
+            "entry": f"{s['entry']:.{digits}f}",
+            "sl": f"{s['sl']:.{digits}f}",
+            "tp": f"{s['tp']:.{digits}f}",
+        }
+    return pair_card, qual
+
 
 @router.post("/dashboard/scan", response_class=HTMLResponse)
 async def run_scanner(request: Request):
@@ -431,114 +571,34 @@ async def run_scanner(request: Request):
 
     user_zi = get_user_timezone()
     ai_shadow = AFISShadowClassifier()
-    ai_shadow.train_from_history(cloud, force=True)
-    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
-    pairs_out, qualified = [], []
+    await asyncio.to_thread(ai_shadow.train_from_history, cloud, True)
 
-    for sym, (tick, d) in {
-        "GBPUSD": ("GBPUSD=X", 5),
-        "XAUUSD": ("GC=F", 2),
-    }.items():
-        r5 = yf.download(
-            tick, period="59d", interval="5m", auto_adjust=True, progress=False
-        )
-        r1 = yf.download(
-            tick, period="730d", interval="1h", auto_adjust=True, progress=False
-        )
-        if isinstance(r5.columns, pd.MultiIndex):
-            r5.columns = r5.columns.get_level_values(0)
-        if isinstance(r1.columns, pd.MultiIndex):
-            r1.columns = r1.columns.get_level_values(0)
-        cols = ["open", "high", "low", "close"]
-        ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
-        m5 = r5.rename(columns=ren)[cols].dropna()
-        h1 = r1.rename(columns=ren)[cols].dropna()
-        m15 = m5.resample("15min").agg(agg).dropna()
-        h4 = h1.resample("4h").agg(agg).dropna()
-
-        ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr)
-        rr_in = ev["signal"]["rr"] if ev["signal"] else scan_rr
-        ai_p = ai_shadow.score_setup(m15, h1, h4, rr_in)["ai_win_prob"]
-        t_df, bal = run_mobile_backtest(
-            m5,
-            m15,
-            h1,
-            h4,
-            scan_risk,
-            scan_rr,
-            max_daily_trades=scan_daily_cap,
-            max_open_trades=scan_open_cap,
-            daily_loss_limit_pct=scan_daily_loss,
-            symbol=sym,
-            ai_classifier=ai_shadow,
-        )
-        net = round(bal - 10000.0, 2)
-        wr = (
-            round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1)
-            if not t_df.empty
-            else 0.0
-        )
-
-        bt_rows = []
-        if not t_df.empty:
-            df_fmt = t_df.copy()
-            if "entry_time" in df_fmt.columns:
-                et = pd.to_datetime(
-                    df_fmt["entry_time"], utc=True, errors="coerce"
+    def _run_both_pairs():
+        specs = [("GBPUSD", "GBPUSD=X", 5), ("XAUUSD", "GC=F", 2)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [
+                pool.submit(
+                    _scan_single_pair_sync,
+                    sym,
+                    tick,
+                    d,
+                    scan_risk,
+                    scan_rr,
+                    scan_daily_cap,
+                    scan_open_cap,
+                    scan_daily_loss,
+                    ai_shadow,
+                    user_zi,
                 )
-                df_fmt["entry_time"] = (
-                    et.dt.tz_convert(user_zi)
-                    .dt.strftime("%Y-%m-%d %H:%M %Z")
-                    .fillna(df_fmt["entry_time"].astype(str))
-                )
-            for _, row in df_fmt.iterrows():
-                pnl_val = float(row.get("pnl", 0))
-                rr_fmt = f"{float(row.get('rr', 2.0)):g}"
-                bt_rows.append(
-                    {
-                        "entry_time": str(row.get("entry_time", "")),
-                        "direction": str(row.get("direction", "")),
-                        "entry": f"{float(row.get('entry', 0)):.{d}f}",
-                        "sl": f"{float(row.get('sl', 0)):.{d}f}",
-                        "tp": f"{float(row.get('tp', 0)):.{d}f}",
-                        "rr": rr_fmt,
-                        "result": str(row.get("result", "")),
-                        "pnl": f"{pnl_val:+,.2f}",
-                        "is_win": pnl_val > 0,
-                        "is_loss": pnl_val < 0,
-                    }
-                )
+                for sym, tick, d in specs
+            ]
+            return [f.result() for f in futs]
 
-        pairs_out.append(
-            {
-                "sym": sym,
-                "price": f"{m5['close'].iloc[-1]:.{d}f}",
-                "h4": ev["h4"],
-                "h1": ev["h1"],
-                "stage": ev["stage"],
-                "ai_prob": ai_p,
-                "bt_count": len(t_df),
-                "bt_net": f"{net:,.2f}",
-                "bt_wr": wr,
-                "bt_rows": bt_rows,
-            }
-        )
-        if ev["signal"]:
-            s = ev["signal"]
-            qualified.append(
-                {
-                    "sym": sym,
-                    "direction": s["direction"],
-                    "rr": f"{float(s['rr']):g}",
-                    "ai_prob": ai_p,
-                    "entry": f"{s['entry']:.{d}f}",
-                    "sl": f"{s['sl']:.{d}f}",
-                    "tp": f"{s['tp']:.{d}f}",
-                }
-            )
+    results = await asyncio.to_thread(_run_both_pairs)
+    pairs_out = [r[0] for r in results]
+    qualified = [r[1] for r in results if r[1] is not None]
 
     best = max(qualified, key=lambda x: float(x["rr"])) if qualified else None
     return await dashboard_page(
         request, section="scan", scan_data={"best": best, "pairs": pairs_out}
     )
-
