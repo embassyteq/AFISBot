@@ -82,7 +82,6 @@ def _classify_market_bias(
         else 0.5
     )
 
-    # Blueprint Sec 3: H1 primary directional driver; H4 is context, not an absolute veto
     if h1_bull and h4_state != "BEARISH":
         return "BULLISH", h4_state, h1_state, range_pos
     if h1_bear and h4_state != "BULLISH":
@@ -132,7 +131,6 @@ def _map_liquidity(
     bsl.extend([p for _, p, _ in m15_sh[-4:]])
     ssl.extend([p for _, p, _ in m15_sl[-4:]])
 
-    # Equal Highs / Lows within 1.5 pips (0.00015)
     for i in range(1, len(m15_sh)):
         if abs(m15_sh[i][1] - m15_sh[i - 1][1]) <= 0.00015:
             bsl.append(max(m15_sh[i][1], m15_sh[i - 1][1]))
@@ -158,27 +156,35 @@ def _detect_m15_trigger(
     recent = m15_c.tail(10)
     last_close = float(recent["close"].iloc[-1])
 
-    # 1. Primary (Sec 5): Liquidity-Sweep Reversal in Discount (BUY) or Premium (SELL)
+    # 1. Primary: Liquidity-Sweep Reversal (dedup key anchored to swept level + day)
     if bias in ("BULLISH", "RANGING") and range_pos <= 0.58:
         sweep_low = float(recent["low"].min())
         for lvl in liq["SSL"]:
             if sweep_low < lvl and last_close > lvl:
-                return "BUY", "GBP_SWEEP_REVERSAL", sweep_low, recent["low"].idxmin()
+                ts_ref = recent["low"].idxmin()
+                day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+                return "BUY", "GBP_SWEEP_REVERSAL", sweep_low, f"SSL_{lvl:.4f}_{day_tag}"
 
     if bias in ("BEARISH", "RANGING") and range_pos >= 0.42:
         sweep_high = float(recent["high"].max())
         for lvl in liq["BSL"]:
             if sweep_high > lvl and last_close < lvl:
-                return "SELL", "GBP_SWEEP_REVERSAL", sweep_high, recent["high"].idxmax()
+                ts_ref = recent["high"].idxmax()
+                day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+                return "SELL", "GBP_SWEEP_REVERSAL", sweep_high, f"BSL_{lvl:.4f}_{day_tag}"
 
-    # 2. Secondary (Sec 6): Trend-Continuation Pullback after confirmed M15 BOS
+    # 2. Secondary: Trend-Continuation Pullback after confirmed M15 BOS
     sh, sl = _find_swings(m15_c, 2, 2)
     if bias == "BULLISH" and range_pos <= 0.62 and len(sh) >= 2 and len(sl) >= 1:
         if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] + 0.0003:
-            return "BUY", "GBP_CONTINUATION", float(sl[-1][1]), sl[-1][2]
+            ts_ref = sl[-1][2]
+            day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+            return "BUY", "GBP_CONTINUATION", float(sl[-1][1]), f"BOS_BUY_{sh[-2][1]:.4f}_{day_tag}"
     if bias == "BEARISH" and range_pos >= 0.38 and len(sl) >= 2 and len(sh) >= 1:
         if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] - 0.0003:
-            return "SELL", "GBP_CONTINUATION", float(sh[-1][1]), sh[-1][2]
+            ts_ref = sh[-1][2]
+            day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+            return "SELL", "GBP_CONTINUATION", float(sh[-1][1]), f"BOS_SELL_{sl[-2][1]:.4f}_{day_tag}"
 
     return None, None, None, None
 
