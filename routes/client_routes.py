@@ -105,15 +105,7 @@ def _extract_trade_date(row: dict, user_zi) -> str:
         return sval
     return "-"
 
-def _compute_trade_rr_display(row: dict, pnl_val: float | None, status_up: str) -> str:
-    raw_rr = row.get("rr_ratio")
-    if raw_rr is not None and str(raw_rr).strip() != "":
-        try:
-            rr_num = float(raw_rr)
-            if rr_num >= 2.0:
-                return f"1:{rr_num:g}"
-        except Exception:
-            pass
+def _compute_trade_rr_display(row: dict) -> str:
     try:
         entry = float(row.get("entry_price") or 0.0)
         sl = float(row.get("stop_loss") or 0.0)
@@ -121,11 +113,29 @@ def _compute_trade_rr_display(row: dict, pnl_val: float | None, status_up: str) 
         stop_dist = abs(entry - sl)
         reward_dist = abs(tp - entry)
         if stop_dist > 0 and reward_dist > 0:
-            target_rr = max(2, min(5, int(round(reward_dist / stop_dist))))
-            return f"1:{target_rr}"
+            exact_rr = round(reward_dist / stop_dist, 1)
+            return f"1:{exact_rr:g}"
     except Exception:
         pass
-    return f"1:{raw_rr}" if raw_rr is not None and str(raw_rr).strip() != "" else "-"
+    raw_rr = row.get("rr_ratio")
+    if raw_rr is not None and str(raw_rr).strip() != "":
+        try:
+            rr_num = float(raw_rr)
+            return f"1:{rr_num:g}"
+        except Exception:
+            return f"1:{raw_rr}"
+    return "-"
+
+def _format_journal_result(status_up: str, pnl_val: float | None) -> tuple[str, bool, bool]:
+    if status_up == "OPEN":
+        return "OPEN", False, False
+    if status_up in ("WIN", "TP") or (pnl_val is not None and pnl_val > 0):
+        return "TP", True, False
+    if status_up in ("LOSS", "SL") or (pnl_val is not None and pnl_val < 0):
+        return "SL", False, True
+    if status_up in ("BE", "CLOSED") or (pnl_val is not None and pnl_val == 0):
+        return "BE", False, False
+    return status_up or "-", False, False
 
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard_page(
@@ -157,8 +167,7 @@ async def dashboard_page(
             status_up = str(row.get("status") or "").upper()
             pnl_raw = row.get("pnl")
             pnl_val = float(pnl_raw) if pnl_raw is not None and str(pnl_raw).strip() != "" and not pd.isna(pnl_raw) else None
-            is_win = status_up == "WIN" or (pnl_val is not None and pnl_val > 0)
-            is_loss = status_up == "LOSS" or (pnl_val is not None and pnl_val < 0)
+            res_label, is_win, is_loss = _format_journal_result(status_up, pnl_val)
             ai_raw = row.get("ai_win_prob")
             ai_str = f"{ai_raw}%" if ai_raw is not None and str(ai_raw).strip() != "" and not pd.isna(ai_raw) else "0%"
 
@@ -170,9 +179,9 @@ async def dashboard_page(
                 "entry_price": row.get("entry_price") if row.get("entry_price") is not None else "-",
                 "stop_loss": row.get("stop_loss") if row.get("stop_loss") is not None else "-",
                 "take_profit": row.get("take_profit") if row.get("take_profit") is not None else "-",
-                "rr_display": _compute_trade_rr_display(row, pnl_val, status_up),
+                "rr_display": _compute_trade_rr_display(row),
                 "ai_str": ai_str,
-                "status": status_up or "-",
+                "status": res_label,
                 "pnl_fmt": f"${pnl_val:+,.2f}" if pnl_val is not None else "-",
                 "is_win": is_win,
                 "is_loss": is_loss,
