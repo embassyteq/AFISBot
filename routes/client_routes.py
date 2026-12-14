@@ -106,28 +106,25 @@ def _extract_trade_date(row: dict, user_zi) -> str:
     return "-"
 
 def _compute_trade_rr_display(row: dict, pnl_val: float | None, status_up: str) -> str:
+    raw_rr = row.get("rr_ratio")
+    if raw_rr is not None and str(raw_rr).strip() != "":
+        try:
+            rr_num = float(raw_rr)
+            if rr_num >= 2.0:
+                return f"1:{rr_num:g}"
+        except Exception:
+            pass
     try:
         entry = float(row.get("entry_price") or 0.0)
         sl = float(row.get("stop_loss") or 0.0)
         tp = float(row.get("take_profit") or 0.0)
-        lots = float(row.get("lots") or 0.0)
-        sym = str(row.get("symbol") or "").upper()
         stop_dist = abs(entry - sl)
-
-        if stop_dist > 0:
-            if status_up != "OPEN" and pnl_val is not None and lots > 0:
-                contract_size = 100.0 if "XAU" in sym else 100000.0
-                risk_usd = stop_dist * lots * contract_size
-                if risk_usd > 0:
-                    realized = round(pnl_val / risk_usd, 2)
-                    return f"1:{realized:g}"
-            reward_dist = abs(tp - entry)
-            if reward_dist > 0:
-                target_rr = round(reward_dist / stop_dist, 2)
-                return f"1:{target_rr:g}"
+        reward_dist = abs(tp - entry)
+        if stop_dist > 0 and reward_dist > 0:
+            target_rr = max(2, min(5, int(round(reward_dist / stop_dist))))
+            return f"1:{target_rr}"
     except Exception:
         pass
-    raw_rr = row.get("rr_ratio")
     return f"1:{raw_rr}" if raw_rr is not None and str(raw_rr).strip() != "" else "-"
 
 @router.get("/dashboard", response_class=HTMLResponse)
@@ -364,7 +361,7 @@ async def run_scanner(request: Request):
     cfg = cloud.get_user_settings(user["username"])
     raw_rr = float(cfg.get("min_rr") or 0)
     raw_risk = float(cfg.get("risk_per_trade_pct") or 0)
-    scan_rr = raw_rr if raw_rr >= 2.0 else 2.0
+    scan_rr = max(2.0, min(5.0, float(int(raw_rr)))) if raw_rr >= 2.0 else 2.0
     scan_risk = raw_risk if raw_risk > 0 else 1.0
 
     user_zi = get_user_timezone()
@@ -418,6 +415,7 @@ async def run_scanner(request: Request):
                 )
             for _, row in df_fmt.iterrows():
                 pnl_val = float(row.get("pnl", 0))
+                rr_fmt = f"{float(row.get('rr', 2.0)):g}"
                 bt_rows.append(
                     {
                         "entry_time": str(row.get("entry_time", "")),
@@ -425,7 +423,7 @@ async def run_scanner(request: Request):
                         "entry": f"{float(row.get('entry', 0)):.{d}f}",
                         "sl": f"{float(row.get('sl', 0)):.{d}f}",
                         "tp": f"{float(row.get('tp', 0)):.{d}f}",
-                        "rr": str(row.get("rr", "")),
+                        "rr": rr_fmt,
                         "result": str(row.get("result", "")),
                         "pnl": f"{pnl_val:+,.2f}",
                         "is_win": pnl_val > 0,
@@ -453,7 +451,7 @@ async def run_scanner(request: Request):
                 {
                     "sym": sym,
                     "direction": s["direction"],
-                    "rr": s["rr"],
+                    "rr": f"{float(s['rr']):g}",
                     "ai_prob": ai_p,
                     "entry": f"{s['entry']:.{d}f}",
                     "sl": f"{s['sl']:.{d}f}",
@@ -461,7 +459,7 @@ async def run_scanner(request: Request):
                 }
             )
 
-    best = max(qualified, key=lambda x: x["rr"]) if qualified else None
+    best = max(qualified, key=lambda x: float(x["rr"])) if qualified else None
     return await dashboard_page(
         request, section="scan", scan_data={"best": best, "pairs": pairs_out}
     )
