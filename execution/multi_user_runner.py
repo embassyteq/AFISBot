@@ -24,6 +24,7 @@ RENEW_WINDOW_SECONDS = 5 * 86400
 MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
 
+
 class MultiUserCTraderRunner:
     """
     Concurrent, isolated multi-tenant execution manager for AFISBot.
@@ -457,7 +458,9 @@ class MultiUserCTraderRunner:
                 ai_prob = 0.0
                 stage_txt = "Syncing broker candles"
                 if all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4)):
-                    ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=min_rr_val)
+                    ev = evaluate_alms_setup(
+                        m5, m15, h1, h4, min_rr=min_rr_val, symbol=symbol
+                    )
                     sig = ev.get("signal")
                     stage_txt = ev.get("stage", "Scanning")
                     if sig:
@@ -620,4 +623,3 @@ class MultiUserCTraderRunner:
                     )
 
         return all_open_tickets, merged_pnl_map
-
