@@ -23,7 +23,6 @@ RENEW_WINDOW_SECONDS = 5 * 86400
 MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
 
-
 class MultiUserCTraderRunner:
     """
     Concurrent, isolated multi-tenant execution manager for AFISBot.
@@ -68,7 +67,6 @@ class MultiUserCTraderRunner:
             ).execute()
         except Exception as e:
             logging.warning("Telemetry update warning [%s]: %s", username, e)
-
 
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
@@ -153,7 +151,6 @@ class MultiUserCTraderRunner:
         )
         return True
 
-
     def _ensure_user_executor(
         self,
         cloud: AFISCloudSync,
@@ -236,7 +233,6 @@ class MultiUserCTraderRunner:
                 upd["ctrader_refresh_token"] = ""
             self._update_telemetry(cloud, uname, upd)
             return None
-
 
         resolved_key = str(val.get("resolved_ctid") or raw_acc_key)
         with self._pool_lock:
@@ -338,7 +334,6 @@ class MultiUserCTraderRunner:
                 "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
             )
 
-
     def _process_single_user(
         self,
         cloud: AFISCloudSync,
@@ -403,7 +398,7 @@ class MultiUserCTraderRunner:
                     uname,
                     {
                         "ctrader_status": "CONNECTED",
-                        "ctrader_status_msg": "Connected • Market Closed (Weekend)",
+                        "ctrader_status_msg": "Market Closed (Weekend) — no trades placed until Sunday 21:00 UTC",
                         "ctrader_equity": round(float(ex.equity), 2),
                         "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
                     },
@@ -416,7 +411,7 @@ class MultiUserCTraderRunner:
                     uname,
                     {
                         "ctrader_status": "CONNECTED",
-                        "ctrader_status_msg": "Connected • Engine Paused",
+                        "ctrader_status_msg": "Engine Paused — tap Start Engine to resume trade execution",
                         "ctrader_equity": round(float(ex.equity), 2),
                         "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
                     },
@@ -435,7 +430,6 @@ class MultiUserCTraderRunner:
             )
             min_rr_val = float(user_cfg["min_rr"]) or 2.0
 
-
             ex.refresh_account_and_positions()
             time.sleep(1.0)
             pnl_map.update(ex.closed_pnl_by_position)
@@ -447,7 +441,7 @@ class MultiUserCTraderRunner:
                 executor=ex, guard=guard, cloud=cloud
             )
             latest_prices = {}
-            skip_note = ""
+            pair_notes = []
             for symbol in ("GBPUSD", "XAUUSD"):
                 m5 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M5, 250)
                 m15 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M15, 250)
@@ -456,18 +450,31 @@ class MultiUserCTraderRunner:
                 if m5 is not None and not m5.empty:
                     latest_prices[symbol] = float(m5["close"].iloc[-1])
                 if any(df is None or len(df) < 210 for df in (m5, m15, h1, h4)):
+                    pair_notes.append(f"{symbol}: Syncing broker candles")
                     continue
 
-                sig = evaluate_alms_setup(
-                    m5, m15, h1, h4, min_rr=min_rr_val
-                ).get("signal")
+                ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=min_rr_val)
+                sig = ev.get("signal")
                 if not sig:
+                    pair_notes.append(f"{symbol}: {ev.get('stage', 'Scanning')}")
                     continue
+
                 ai_prob = float(
                     ai_shadow.score_setup(m15, h1, h4, sig["rr"]).get(
                         "ai_win_prob", 0.0
                     )
                 )
+                ai_ok, ai_reason = ai_shadow.evaluate_trade_filter(
+                    symbol=symbol,
+                    direction=sig["direction"],
+                    rr_ratio=sig["rr"],
+                    ai_win_prob=ai_prob,
+                )
+                if not ai_ok:
+                    pair_notes.append(f"{symbol} skipped: {ai_reason}")
+                    logging.warning("AI blocked [%s] %s: %s", uname, symbol, ai_reason)
+                    continue
+
                 exec_res = verifier.execute_verified_order(
                     symbol=symbol,
                     direction=sig["direction"],
@@ -480,7 +487,7 @@ class MultiUserCTraderRunner:
                 )
                 if not exec_res.get("ok"):
                     err_reason = exec_res.get("error", "Rejected")
-                    skip_note = f"{symbol} setup skipped: {err_reason}"
+                    pair_notes.append(f"{symbol} skipped: {err_reason}")
                     logging.warning(
                         "Order skipped [%s] %s (%s): %s",
                         uname,
@@ -490,6 +497,7 @@ class MultiUserCTraderRunner:
                     )
                     continue
 
+                pair_notes.append(f"{symbol}: Placed #{exec_res['ticket']} (1:{int(sig['rr'])})")
                 open_tickets.add(int(exec_res["ticket"]))
                 if chat_id:
                     send_telegram_signal(
@@ -509,11 +517,7 @@ class MultiUserCTraderRunner:
             if latest_prices and ex.open_positions:
                 ex.trail_breakeven_positions(latest_prices)
 
-            status_line = (
-                f"Connected • {skip_note}"
-                if skip_note
-                else "Connected • Scanning GBPUSD & XAUUSD"
-            )
+            status_line = " | ".join(pair_notes) if pair_notes else "Connected • Scanning GBPUSD & XAUUSD"
             self._update_telemetry(
                 cloud,
                 uname,
@@ -539,6 +543,7 @@ class MultiUserCTraderRunner:
         weekend: bool,
         admin_chat: str,
     ) -> Tuple[set, dict]:
+        ai_shadow.train_from_history(cloud)
         active_names = {u["username"] for u in active_users}
         self.prune_inactive_users(active_names)
 
@@ -574,5 +579,4 @@ class MultiUserCTraderRunner:
                     )
 
         return all_open_tickets, merged_pnl_map
-
 
