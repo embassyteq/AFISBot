@@ -72,11 +72,11 @@ def _classify_htf_regime(
 def _map_liquidity(
     h4: pd.DataFrame, h1: pd.DataFrame, m15: pd.DataFrame
 ) -> dict[str, list[float]]:
-    h1_c = _completed(h1)
-    m15_c = _completed(m15)
+    h1_c = _completed(h1).tail(120)
+    m15_c = _completed(m15).tail(180)
     bsl, ssl = [], []
 
-    for df_tf in (_completed(h4), h1_c):
+    for df_tf in (_completed(h4).tail(120), h1_c):
         sh, sl = _find_swings(df_tf, 2, 2)
         if sh:
             bsl.extend([p for _, p, _ in sh[-3:]])
@@ -89,22 +89,19 @@ def _map_liquidity(
             if m15_c.index.tzinfo
             else m15_c.index.tz_localize("UTC").tz_convert(NY_TZ)
         )
-        m15_ny = m15_c.copy()
-        m15_ny["ny_date"] = idx_ny.date
-        m15_ny["ny_hour"] = idx_ny.hour
-        dates = sorted(m15_ny["ny_date"].unique())
+        ny_dates = idx_ny.date
+        ny_hours = idx_ny.hour
+        cur_day = ny_dates[-1]
+        prev_days = ny_dates[ny_dates < cur_day]
+        if len(prev_days) > 0:
+            prev_mask = ny_dates == prev_days[-1]
+            bsl.append(float(m15_c["high"].values[prev_mask].max()))
+            ssl.append(float(m15_c["low"].values[prev_mask].min()))
 
-        if len(dates) >= 2:
-            prev_day = m15_ny[m15_ny["ny_date"] == dates[-2]]
-            bsl.append(float(prev_day["high"].max()))
-            ssl.append(float(prev_day["low"].min()))
-
-        today_asia = m15_ny[
-            (m15_ny["ny_date"] == dates[-1]) & (m15_ny["ny_hour"] < 2)
-        ]
-        if not today_asia.empty:
-            bsl.append(float(today_asia["high"].max()))
-            ssl.append(float(today_asia["low"].min()))
+        asia_mask = (ny_dates == cur_day) & (ny_hours < 2)
+        if asia_mask.any():
+            bsl.append(float(m15_c["high"].values[asia_mask].max()))
+            ssl.append(float(m15_c["low"].values[asia_mask].min()))
 
     m15_sh, m15_sl = _find_swings(m15_c.tail(60), 2, 2)
     for i in range(1, len(m15_sh)):
@@ -129,7 +126,6 @@ def _detect_m15_trigger(
     recent = m15_c.tail(6)
     last_close = float(recent["close"].iloc[-1])
 
-    # Primary: Liquidity-Sweep Reversal (exact sweep extreme + timestamp)
     if regime == "BULLISH":
         for lvl in liq["SSL"]:
             sweep_low = float(recent["low"].min())
@@ -144,7 +140,6 @@ def _detect_m15_trigger(
                 sweep_ts = recent["high"].idxmax()
                 return "LBMST_SWEEP_REVERSAL", sweep_high, sweep_ts
 
-    # Secondary: Trend Continuation (M15 BOS + pullback into demand/supply)
     sh, sl = _find_swings(m15_c, 2, 2)
     if regime == "BULLISH" and len(sh) >= 2 and len(sl) >= 1:
         if last_close > sh[-1][1] and float(recent["low"].min()) <= sh[-2][1]:
@@ -225,7 +220,6 @@ def _select_discrete_rr(
     min_rr: float,
     liq: dict[str, list[float]],
 ) -> tuple[float, float]:
-    # Discrete tiers: 1:2 up to 1:selected (max 5), never < 1:2
     capped_max = max(2, min(int(round(float(min_rr or 2.0))), 5))
     allowed_tiers = list(range(2, capped_max + 1))
 
@@ -289,7 +283,6 @@ def evaluate_xauusd_setup(
     entry = m5_setup["entry"]
     anchor = m5_setup["sweep_anchor"]
 
-    # Anchor SL to liquidity sweep extreme + buffer, hard-capped at $8.00 max
     stop_loss = (
         round(anchor - buffer, 2)
         if direction == "BUY"
