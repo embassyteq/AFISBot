@@ -15,8 +15,8 @@ AI_MEMORY_USER = "__AI_SCAN_MEMORY__"
 class AFISShadowClassifier:
     """
     Self-Learning AI Setup Evaluator (Random Forest + Gradient Boosting + Logistic Regression).
-    Persists deduplicated scanner & live trade lessons in Supabase (afis_trades) with
-    synthetic negative ticket IDs so past losses survive every Railway restart.
+    Persists deduplicated scanner & live trade lessons in Supabase (afis_trades) and blocks
+    both losing clusters (>= 50% loss rate) and specific historical losing setups.
     """
     _SHARED_SCAN_MEMORY: dict[str, dict] = {}
 
@@ -30,6 +30,7 @@ class AFISShadowClassifier:
         self._base_X: np.ndarray | None = None
         self._base_y: np.ndarray | None = None
         self.loss_bucket_rates: dict = {}
+        self.blocked_setups: set[str] = set()
         self.learned_samples: int = 0
         self.last_train_ts: float = 0.0
         self.loss_summary: str = "Baseline priors active"
@@ -75,11 +76,16 @@ class AFISShadowClassifier:
         return "OFF_PEAK", 0.4
 
     @staticmethod
+    def _setup_sig(sym: str, side: str, sl: float, tp: float) -> str:
+        digits = 2 if "XAU" in sym.upper() else 4
+        return f"{sym.upper().strip()}|{side.upper().strip()}|{round(float(sl), digits)}|{round(float(tp), digits)}"
+
+    @staticmethod
     def _record_key(r: dict) -> str:
         sym = str(r.get("symbol") or "").upper().strip()
         side = str(r.get("direction") or "").upper().strip()
         ts = str(r.get("created_at") or r.get("entry_time") or "")[:16]
-        sl_v = round(float(r.get("stop_loss") or r.get("sl") or 0.0), 2)
+        sl_v = round(float(r.get("stop_loss") or r.get("sl") or 0.0), 4)
         return f"{sym}|{side}|{ts}|{sl_v}"
 
     @staticmethod
@@ -89,6 +95,7 @@ class AFISShadowClassifier:
 
     def _fit_from_records(self, rows: list[dict]) -> None:
         bucket_stats: dict = {}
+        self.blocked_setups = set()
         hist_X, hist_y = [], []
 
         for r in rows:
@@ -104,8 +111,12 @@ class AFISShadowClassifier:
 
             sym = str(r.get("symbol") or "").upper().strip()
             side = str(r.get("direction") or "").upper().strip()
-            rr_tier = max(2, min(5, int(round(float(r.get("rr_ratio") or r.get("rr") or 2.0)))))
+            sl_val = float(r.get("stop_loss") or r.get("sl") or 0.0)
+            tp_val = float(r.get("take_profit") or r.get("tp") or 0.0)
+            if outcome == 0 and sl_val > 0 and tp_val > 0:
+                self.blocked_setups.add(self._setup_sig(sym, side, sl_val, tp_val))
 
+            rr_tier = max(2, min(5, int(round(float(r.get("rr_ratio") or r.get("rr") or 2.0)))))
             hour_utc = 13
             c_at = str(r.get("created_at") or r.get("entry_time") or "").strip()
             if c_at:
@@ -142,7 +153,7 @@ class AFISShadowClassifier:
             total = st["wins"] + st["losses"]
             loss_rate = st["losses"] / total if total > 0 else 0.0
             self.loss_bucket_rates[k] = (total, round(loss_rate * 100.0, 1))
-            if total >= 2 and loss_rate >= 0.55:
+            if total >= 2 and loss_rate >= 0.50:
                 worst_reasons.append(f"{k} ({round(loss_rate * 100)}% loss)")
 
         if hist_X and self._base_X is not None and self._base_y is not None:
@@ -285,16 +296,21 @@ class AFISShadowClassifier:
         rr_ratio: float,
         ai_win_prob: float,
         bar_time: datetime | None = None,
+        sl: float = 0.0,
+        tp: float = 0.0,
     ) -> tuple[bool, str]:
         sym = symbol.upper().strip()
         side = direction.upper().strip()
+        if sl > 0 and tp > 0 and self._setup_sig(sym, side, sl, tp) in self.blocked_setups:
+            return False, "AI Loss-Guard blocked (exact setup previously resulted in SL)"
+
         rr_tier = max(2, min(5, int(round(float(rr_ratio or 2.0)))))
         dt_ref = bar_time if bar_time is not None else datetime.now(timezone.utc)
         sess_name, _ = self._session_bucket(int(dt_ref.hour))
 
         for key in (f"{sym}|{side}|1:{rr_tier}", f"{sym}|{side}|{sess_name}"):
             total, loss_pct = self.loss_bucket_rates.get(key, (0, 0.0))
-            if total >= 2 and loss_pct >= 55.0:
+            if total >= 2 and loss_pct >= 50.0:
                 return False, f"AI Loss-Guard blocked ({key} has {loss_pct:.0f}% historical loss rate)"
 
         if ai_win_prob < 52.0:
