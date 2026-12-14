@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import numpy as np
 import pandas as pd
@@ -14,8 +15,8 @@ AI_MEMORY_USER = "__AI_SCAN_MEMORY__"
 class AFISShadowClassifier:
     """
     Self-Learning AI Setup Evaluator (Random Forest + Gradient Boosting + Logistic Regression).
-    Accumulates deduplicated scanner & live trade lessons in Supabase (afis_trades) so
-    past losses are never forgotten across consecutive scans or Railway restarts.
+    Persists deduplicated scanner & live trade lessons in Supabase (afis_trades) with
+    synthetic negative ticket IDs so past losses survive every Railway restart.
     """
     _SHARED_SCAN_MEMORY: dict[str, dict] = {}
 
@@ -80,6 +81,11 @@ class AFISShadowClassifier:
         ts = str(r.get("created_at") or r.get("entry_time") or "")[:16]
         sl_v = round(float(r.get("stop_loss") or r.get("sl") or 0.0), 2)
         return f"{sym}|{side}|{ts}|{sl_v}"
+
+    @staticmethod
+    def _synthetic_ticket(rk: str) -> int:
+        digest = hashlib.sha256(rk.encode("utf-8")).hexdigest()
+        return -(100_000_000 + (int(digest[:12], 16) % 899_999_999))
 
     def _fit_from_records(self, rows: list[dict]) -> None:
         bucket_stats: dict = {}
@@ -172,14 +178,17 @@ class AFISShadowClassifier:
                 "username": AI_MEMORY_USER,
                 "symbol": sym_up,
                 "direction": str(row.get("direction", "")),
+                "lots": 0.0,
                 "entry_price": float(row.get("entry", 0.0)),
                 "stop_loss": sl_v,
                 "take_profit": float(row.get("tp", 0.0)),
                 "rr_ratio": rr_v,
+                "ai_win_prob": 0.0,
                 "status": st_db,
                 "pnl": round(pnl_v, 2),
             }
             rk = self._record_key(rec)
+            rec["ticket"] = self._synthetic_ticket(rk)
             if rk not in AFISShadowClassifier._SHARED_SCAN_MEMORY:
                 new_db_rows.append(rec)
             AFISShadowClassifier._SHARED_SCAN_MEMORY[rk] = rec
@@ -187,7 +196,9 @@ class AFISShadowClassifier:
         self._fit_from_records(list(AFISShadowClassifier._SHARED_SCAN_MEMORY.values()))
         if cloud and getattr(cloud, "client", None) and new_db_rows:
             try:
-                cloud.client.table("afis_trades").insert(new_db_rows).execute()
+                cloud.client.table("afis_trades").upsert(
+                    new_db_rows, on_conflict="ticket"
+                ).execute()
             except Exception as e:
                 logging.warning("AI Supabase memory sync warning: %s", e)
 
