@@ -62,6 +62,7 @@ def _send_closed_trade_telegram(
     except Exception as e:
         logging.warning("Closed trade Telegram alert warning [%s]: %s", username, e)
 
+
 def scan_public_market_signals(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
@@ -113,8 +114,14 @@ def scan_public_market_signals(
                 )
             )
             for rec in recipients:
-                if sig["rr"] < rec["min_rr"]:
-                    continue
+                max_user_rr = max(2.0, min(5.0, float(rec.get("min_rr") or 2.0)))
+                capped_rr = min(sig["rr"], max_user_rr)
+                risk_d = abs(sig["entry"] - sig["sl"])
+                capped_tp = (
+                    (sig["entry"] + capped_rr * risk_d)
+                    if sig["direction"] == "BUY"
+                    else (sig["entry"] - capped_rr * risk_d)
+                )
                 key = (
                     f"{rec['chat_id']}_{sym}_{sig['direction']}_"
                     f"{round(sig['entry'], 4)}"
@@ -126,8 +133,8 @@ def scan_public_market_signals(
                     direction=sig["direction"],
                     entry=sig["entry"],
                     sl=sig["sl"],
-                    tp=sig["tp"],
-                    rr=sig["rr"],
+                    tp=capped_tp,
+                    rr=capped_rr,
                     lots=0.0,
                     ai_prob=ai_prob,
                     username="AFISBot",
@@ -137,23 +144,6 @@ def scan_public_market_signals(
                     sent_cache[key] = now_ts
         except Exception as e:
             logging.warning(f"Public scanner warning ({sym}): {e}")
-
-def _compute_realized_rr(row: dict, net_pnl: float) -> float | None:
-    try:
-        entry = float(row.get("entry_price") or 0.0)
-        sl = float(row.get("stop_loss") or 0.0)
-        lots = float(row.get("lots") or 0.0)
-        sym = str(row.get("symbol") or "").upper()
-        stop_dist = abs(entry - sl)
-        if stop_dist <= 0 or lots <= 0:
-            return None
-        contract_size = 100.0 if "XAU" in sym else 100000.0
-        risk_usd = stop_dist * lots * contract_size
-        if risk_usd <= 0:
-            return None
-        return round(net_pnl / risk_usd, 2)
-    except Exception:
-        return None
 
 
 def sync_closed_ctrader_trades(
@@ -168,7 +158,7 @@ def sync_closed_ctrader_trades(
     try:
         res = (
             cloud.client.table("afis_trades")
-            .select("id,ticket,username,symbol,direction,lots,entry_price,stop_loss,take_profit")
+            .select("id,ticket,username,symbol,direction,lots,entry_price,stop_loss,take_profit,rr_ratio")
             .eq("status", "OPEN")
             .execute()
         )
@@ -183,9 +173,6 @@ def sync_closed_ctrader_trades(
                     net_pnl = round(float(pnl_map.pop(t_int)), 2)
                     status = "WIN" if net_pnl > 0 else ("LOSS" if net_pnl < 0 else "BE")
                     upd = {"status": status, "pnl": net_pnl}
-                    realized_rr = _compute_realized_rr(row, net_pnl)
-                    if realized_rr is not None:
-                        upd["rr_ratio"] = realized_rr
                 else:
                     net_pnl = None
                     status = "CLOSED"
@@ -208,6 +195,7 @@ def sync_closed_ctrader_trades(
                     )
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
+
 
 def run_ctrader_cloud_loop():
     cloud = AFISCloudSync()
@@ -280,4 +268,5 @@ def run_ctrader_cloud_loop():
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
+
 
