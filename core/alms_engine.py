@@ -94,6 +94,7 @@ def run_mobile_backtest(
     daily_loss_limit_pct: float = 100.0,
     symbol: str = "GBPUSD",
     ai_classifier=None,
+    cloud=None,
 ):
     eff_risk_pct = max(0.0, min(50.0, float(risk_pct or 0.0)))
     cap_daily = max(1, min(5, int(max_daily_trades))) if int(max_daily_trades or 0) > 0 else 5
@@ -236,7 +237,6 @@ def run_mobile_backtest(
     if trades:
         df_out = pd.DataFrame(trades).sort_values("entry_time").reset_index(drop=True)
         if ai_classifier is not None and hasattr(ai_classifier, "learn_from_backtest"):
-            ai_classifier.learn_from_backtest(symbol, df_out)
+            ai_classifier.learn_from_backtest(symbol, df_out, cloud=cloud)
         return df_out, balance
     return pd.DataFrame(trades), balance
-
