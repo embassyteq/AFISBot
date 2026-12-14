@@ -126,11 +126,9 @@ def run_mobile_backtest(
         for tr in open_trades:
             risk_d = tr["risk_dist"]
             if tr["direction"] == "BUY":
-                # Stage 2 (+1.0R): Move SL to Breakeven (+0.05R spread buffer)
                 if not tr["be_moved"] and bar["high"] >= tr["entry"] + (1.0 * risk_d):
                     tr["sl"] = tr["entry"] + (0.05 * risk_d)
                     tr["be_moved"] = True
-                # Stage 3 (+1.5R+): Initiative trail 1.0R behind swing high
                 if bar["high"] >= tr["entry"] + (1.5 * risk_d):
                     trail_sl = bar["high"] - (1.0 * risk_d)
                     if trail_sl > tr["sl"]:
@@ -208,7 +206,7 @@ def run_mobile_backtest(
             b_key = f"{symbol}|{sig['direction']}|1:{int(sig['rr'])}"
             st_hist = local_losses.get(b_key, {"w": 0, "l": 0})
             tot_b = st_hist["w"] + st_hist["l"]
-            if tot_b >= 2 and (st_hist["l"] / tot_b) >= 0.65:
+            if tot_b >= 2 and (st_hist["l"] / tot_b) >= 0.55:
                 continue
 
             if ai_classifier is not None:
@@ -237,5 +235,8 @@ def run_mobile_backtest(
 
     if trades:
         df_out = pd.DataFrame(trades).sort_values("entry_time").reset_index(drop=True)
+        if ai_classifier is not None and hasattr(ai_classifier, "learn_from_backtest"):
+            ai_classifier.learn_from_backtest(symbol, df_out)
         return df_out, balance
     return pd.DataFrame(trades), balance
+
