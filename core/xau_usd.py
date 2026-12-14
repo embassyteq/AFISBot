@@ -151,27 +151,35 @@ def _detect_m15_trigger(
     recent = m15_c.tail(10)
     last_close = float(recent["close"].iloc[-1])
 
-    # 1. Primary: Liquidity-Sweep Reversal in Discount (BUY <= 0.60) or Premium (SELL >= 0.40)
+    # 1. Primary: Liquidity-Sweep Reversal (dedup key anchored to swept level + day)
     if bias == "BULLISH" and range_pos <= 0.60:
         sweep_low = float(recent["low"].min())
         for lvl in liq["SSL"]:
             if sweep_low < lvl and last_close > lvl:
-                return "BUY", "LBMST_SWEEP_REVERSAL", sweep_low, recent["low"].idxmin()
+                ts_ref = recent["low"].idxmin()
+                day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+                return "BUY", "LBMST_SWEEP_REVERSAL", sweep_low, f"SSL_{lvl:.2f}_{day_tag}"
 
     if bias == "BEARISH" and range_pos >= 0.40:
         sweep_high = float(recent["high"].max())
         for lvl in liq["BSL"]:
             if sweep_high > lvl and last_close < lvl:
-                return "SELL", "LBMST_SWEEP_REVERSAL", sweep_high, recent["high"].idxmax()
+                ts_ref = recent["high"].idxmax()
+                day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+                return "SELL", "LBMST_SWEEP_REVERSAL", sweep_high, f"BSL_{lvl:.2f}_{day_tag}"
 
     # 2. Secondary: Trend Continuation (M15 BOS + pullback into discount/premium)
     sh, sl = _find_swings(m15_c, 2, 2)
     if bias == "BULLISH" and range_pos <= 0.62 and len(sh) >= 2 and len(sl) >= 1:
         if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0015:
-            return "BUY", "LBMST_CONTINUATION", float(sl[-1][1]), sl[-1][2]
+            ts_ref = sl[-1][2]
+            day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+            return "BUY", "LBMST_CONTINUATION", float(sl[-1][1]), f"BOS_BUY_{sh[-2][1]:.2f}_{day_tag}"
     if bias == "BEARISH" and range_pos >= 0.38 and len(sl) >= 2 and len(sh) >= 1:
         if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.9985:
-            return "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), sh[-1][2]
+            ts_ref = sh[-1][2]
+            day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
+            return "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), f"BOS_SELL_{sl[-2][1]:.2f}_{day_tag}"
 
     return None, None, None, None
 
