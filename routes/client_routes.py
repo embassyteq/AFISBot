@@ -137,6 +137,26 @@ def _format_journal_result(status_up: str, pnl_val: float | None) -> tuple[str, 
         return "BE", False, False
     return status_up or "-", False, False
 
+def _build_execution_notice(cfg: dict, raw_status: str, status_msg: str) -> str:
+    if not cfg.get("bot_running", True):
+        return "Engine is paused — tap Start Engine to allow trade placement."
+    if raw_status == "UNCONFIGURED":
+        return "Broker not connected — add your cTrader API keys below so the bot can place trades."
+    if raw_status == "REJECTED":
+        return f"Broker connection rejected — {status_msg or 'check cTrader credentials.'}"
+    if raw_status == "PENDING":
+        return "Verifying cTrader credentials with broker..."
+    if (
+        float(cfg.get("risk_per_trade_pct") or 0) <= 0
+        or int(cfg.get("max_daily_trades") or 0) <= 0
+        or int(cfg.get("max_open_trades") or 0) <= 0
+        or float(cfg.get("daily_loss_limit_pct") or 0) <= 0
+    ):
+        return "No trades placed: one or more Risk & Execution Settings are set to 0."
+    if status_msg:
+        return status_msg
+    return "Connected and scanning GBPUSD & XAUUSD — waiting for all 4 ALMS steps to align."
+
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard_page(
     request: Request,
@@ -161,6 +181,7 @@ async def dashboard_page(
     )
     user_zi = get_user_timezone()
     trades = []
+    open_trades = []
     if not df.empty:
         for row in df.to_dict(orient="records"):
             date_str = _extract_trade_date(row, user_zi)
@@ -170,12 +191,12 @@ async def dashboard_page(
             res_label, is_win, is_loss = _format_journal_result(status_up, pnl_val)
             ai_raw = row.get("ai_win_prob")
             ai_str = f"{ai_raw}%" if ai_raw is not None and str(ai_raw).strip() != "" and not pd.isna(ai_raw) else "0%"
-
-            trades.append({
+            t_item = {
                 "date_str": date_str,
                 "username": str(row.get("username") or "-"),
                 "symbol": str(row.get("symbol") or "-"),
                 "direction": str(row.get("direction") or "-"),
+                "lots": row.get("lots") if row.get("lots") is not None else "-",
                 "entry_price": row.get("entry_price") if row.get("entry_price") is not None else "-",
                 "stop_loss": row.get("stop_loss") if row.get("stop_loss") is not None else "-",
                 "take_profit": row.get("take_profit") if row.get("take_profit") is not None else "-",
@@ -185,7 +206,10 @@ async def dashboard_page(
                 "pnl_fmt": f"${pnl_val:+,.2f}" if pnl_val is not None else "-",
                 "is_win": is_win,
                 "is_loss": is_loss,
-            })
+            }
+            trades.append(t_item)
+            if status_up == "OPEN" and str(row.get("username") or "").strip() == user["username"]:
+                open_trades.append(t_item)
 
     raw_scan = profile.get("ctrader_last_scan")
     last_scan_local = (
@@ -201,24 +225,30 @@ async def dashboard_page(
     elif raw_status not in ("CONNECTED", "REJECTED"):
         raw_status = "PENDING"
 
+    cfg = cloud.get_user_settings(user["username"])
+    status_msg = profile.get("ctrader_status_msg") or ""
+    exec_notice = _build_execution_notice(cfg, raw_status, status_msg)
+
     ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
     ctx.update(
         {
             "win_rate_label": get_home_win_rate(),
-            "cfg": cloud.get_user_settings(user["username"]),
+            "cfg": cfg,
             "profile": profile,
             "license_status": lic_status,
             "telegram_chat_id": profile.get("telegram_chat_id", ""),
             "expiry_warning": exp_warn,
             "db_connected": cloud.is_connected(),
             "trades": trades,
+            "open_trades": open_trades,
+            "exec_notice": exec_notice,
             "show_all": show_all,
             "flash_section": section,
             "flash_ok": ok,
             "flash_warn": warn,
             "scan_data": scan_data,
             "ctrader_status": raw_status,
-            "ctrader_status_msg": profile.get("ctrader_status_msg") or "",
+            "ctrader_status_msg": status_msg,
             "ctrader_equity": float(profile.get("ctrader_equity") or 0.0),
             "ctrader_last_scan": last_scan_local,
             "ctrader_token_expiry": tok_exp_local,
@@ -401,6 +431,7 @@ async def run_scanner(request: Request):
 
     user_zi = get_user_timezone()
     ai_shadow = AFISShadowClassifier()
+    ai_shadow.train_from_history(cloud, force=True)
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
     pairs_out, qualified = [], []
 
@@ -438,6 +469,8 @@ async def run_scanner(request: Request):
             max_daily_trades=scan_daily_cap,
             max_open_trades=scan_open_cap,
             daily_loss_limit_pct=scan_daily_loss,
+            symbol=sym,
+            ai_classifier=ai_shadow,
         )
         net = round(bal - 10000.0, 2)
         wr = (
