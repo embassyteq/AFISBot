@@ -62,7 +62,6 @@ def _send_closed_trade_telegram(
     except Exception as e:
         logging.warning("Closed trade Telegram alert warning [%s]: %s", username, e)
 
-
 def scan_public_market_signals(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
@@ -111,7 +110,7 @@ def scan_public_market_signals(
             if any(len(df) < 50 for df in (m5, m15, h1, h4)):
                 continue
 
-            ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=5.0)
+            ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=5.0, symbol=sym)
             sig = ev.get("signal")
             if not sig:
                 continue
@@ -215,7 +214,6 @@ def sync_closed_ctrader_trades(
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
 
-
 def run_ctrader_cloud_loop():
     cloud = AFISCloudSync()
     ai_shadow = AFISShadowClassifier()
@@ -293,4 +291,3 @@ def run_ctrader_cloud_loop():
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
-
