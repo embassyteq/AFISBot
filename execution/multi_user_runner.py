@@ -23,6 +23,7 @@ RENEW_WINDOW_SECONDS = 5 * 86400
 MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
 
+
 class MultiUserCTraderRunner:
     """
     Concurrent, isolated multi-tenant execution manager for AFISBot.
@@ -67,6 +68,7 @@ class MultiUserCTraderRunner:
             ).execute()
         except Exception as e:
             logging.warning("Telemetry update warning [%s]: %s", username, e)
+
 
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
@@ -151,6 +153,7 @@ class MultiUserCTraderRunner:
         )
         return True
 
+
     def _ensure_user_executor(
         self,
         cloud: AFISCloudSync,
@@ -233,6 +236,7 @@ class MultiUserCTraderRunner:
                 upd["ctrader_refresh_token"] = ""
             self._update_telemetry(cloud, uname, upd)
             return None
+
 
         resolved_key = str(val.get("resolved_ctid") or raw_acc_key)
         with self._pool_lock:
@@ -334,6 +338,7 @@ class MultiUserCTraderRunner:
                 "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
             )
 
+
     def _process_single_user(
         self,
         cloud: AFISCloudSync,
@@ -428,7 +433,8 @@ class MultiUserCTraderRunner:
             guard.daily_loss_limit_pct = float(
                 user_cfg["daily_loss_limit_pct"]
             )
-            min_rr_val = float(user_cfg["min_rr"])
+            min_rr_val = float(user_cfg["min_rr"]) or 2.0
+
 
             ex.refresh_account_and_positions()
             time.sleep(1.0)
@@ -441,6 +447,7 @@ class MultiUserCTraderRunner:
                 executor=ex, guard=guard, cloud=cloud
             )
             latest_prices = {}
+            skip_note = ""
             for symbol in ("GBPUSD", "XAUUSD"):
                 m5 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M5, 250)
                 m15 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M15, 250)
@@ -472,6 +479,15 @@ class MultiUserCTraderRunner:
                     ai_win_prob=ai_prob,
                 )
                 if not exec_res.get("ok"):
+                    err_reason = exec_res.get("error", "Rejected")
+                    skip_note = f"{symbol} setup skipped: {err_reason}"
+                    logging.warning(
+                        "Order skipped [%s] %s (%s): %s",
+                        uname,
+                        symbol,
+                        exec_res.get("stage"),
+                        err_reason,
+                    )
                     continue
 
                 open_tickets.add(int(exec_res["ticket"]))
@@ -493,12 +509,17 @@ class MultiUserCTraderRunner:
             if latest_prices and ex.open_positions:
                 ex.trail_breakeven_positions(latest_prices)
 
+            status_line = (
+                f"Connected • {skip_note}"
+                if skip_note
+                else "Connected • Scanning GBPUSD & XAUUSD"
+            )
             self._update_telemetry(
                 cloud,
                 uname,
                 {
                     "ctrader_status": "CONNECTED",
-                    "ctrader_status_msg": "Connected • Scanning GBPUSD & XAUUSD",
+                    "ctrader_status_msg": status_line,
                     "ctrader_equity": round(float(ex.equity), 2),
                     "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
                 },
@@ -553,4 +574,5 @@ class MultiUserCTraderRunner:
                     )
 
         return all_open_tickets, merged_pnl_map
+
 
