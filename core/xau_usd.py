@@ -5,7 +5,6 @@ from core.alms_engine import compute_indicators, classify_regime, find_swings, F
 XAUUSD_BASE_MIN_SL = 3.5   # $3.50 (35 pips) floor SL
 XAUUSD_BASE_MAX_SL = 22.0  # $22.00 (220 pips) cap SL
 
-
 def evaluate_xauusd_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -78,16 +77,22 @@ def evaluate_xauusd_setup(
     if not fvg:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
 
-    recent_m5 = m5.tail(5)
+    recent_m5 = m5.tail(3)
+    latest_close = float(recent_m5["close"].iloc[-1])
     entry = fvg.midpoint
     buffer = 0.15 * mss["atr"]
     min_sl_dist = max(XAUUSD_BASE_MIN_SL, 0.5 * mss["atr"])
     max_sl_dist = max(XAUUSD_BASE_MAX_SL, 2.4 * mss["atr"])
 
     if direction == "BUY":
-        ok = any((r["low"] <= fvg.top and r["close"] >= fvg.bottom and r["close"] > r["open"]) for _, r in recent_m5.iterrows())
+        touched_mid = any(
+            (r["low"] <= fvg.midpoint and r["close"] >= fvg.bottom and r["close"] > r["open"])
+            for _, r in recent_m5.iterrows()
+        )
         sl = sweep["sweep_extreme"] - buffer
         risk_dist = entry - sl
+        fresh_zone = latest_close <= (fvg.top + 0.5 * risk_dist)
+        ok = touched_mid and fresh_zone
         if risk_dist > max_sl_dist:
             return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > Gold max cap)"}
         if 0 < risk_dist < min_sl_dist:
@@ -97,9 +102,14 @@ def evaluate_xauusd_setup(
         raw_tp = valid_targets[0] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
         reward_dist = raw_tp - entry
     else:
-        ok = any((r["high"] >= fvg.bottom and r["close"] <= fvg.top and r["close"] < r["open"]) for _, r in recent_m5.iterrows())
+        touched_mid = any(
+            (r["high"] >= fvg.midpoint and r["close"] <= fvg.top and r["close"] < r["open"])
+            for _, r in recent_m5.iterrows()
+        )
         sl = sweep["sweep_extreme"] + buffer
         risk_dist = sl - entry
+        fresh_zone = latest_close >= (fvg.bottom - 0.5 * risk_dist)
+        ok = touched_mid and fresh_zone
         if risk_dist > max_sl_dist:
             return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > Gold max cap)"}
         if 0 < risk_dist < min_sl_dist:
