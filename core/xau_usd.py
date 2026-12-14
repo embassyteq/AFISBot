@@ -81,7 +81,6 @@ def _classify_market_bias(
         else 0.5
     )
 
-    # Trade when H1 trends (without H4 clash) OR when H4 trends while H1 consolidates
     if h1_bull and h4_state != "BEARISH":
         return "BULLISH", h4_state, h1_state, range_pos
     if h1_bear and h4_state != "BULLISH":
@@ -149,17 +148,17 @@ def _detect_m15_trigger(
     if len(m15_c) < 12:
         return None, None, None, None
 
-    recent = m15_c.tail(9)
+    recent = m15_c.tail(10)
     last_close = float(recent["close"].iloc[-1])
 
-    # 1. Primary: Liquidity-Sweep Reversal in Discount (BUY) or Premium (SELL)
-    if bias == "BULLISH" and range_pos <= 0.55:
+    # 1. Primary: Liquidity-Sweep Reversal in Discount (BUY <= 0.60) or Premium (SELL >= 0.40)
+    if bias == "BULLISH" and range_pos <= 0.60:
         sweep_low = float(recent["low"].min())
         for lvl in liq["SSL"]:
             if sweep_low < lvl and last_close > lvl:
                 return "BUY", "LBMST_SWEEP_REVERSAL", sweep_low, recent["low"].idxmin()
 
-    if bias == "BEARISH" and range_pos >= 0.45:
+    if bias == "BEARISH" and range_pos >= 0.40:
         sweep_high = float(recent["high"].max())
         for lvl in liq["BSL"]:
             if sweep_high > lvl and last_close < lvl:
@@ -167,11 +166,11 @@ def _detect_m15_trigger(
 
     # 2. Secondary: Trend Continuation (M15 BOS + pullback into discount/premium)
     sh, sl = _find_swings(m15_c, 2, 2)
-    if bias == "BULLISH" and range_pos <= 0.58 and len(sh) >= 2 and len(sl) >= 1:
-        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0012:
+    if bias == "BULLISH" and range_pos <= 0.62 and len(sh) >= 2 and len(sl) >= 1:
+        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0015:
             return "BUY", "LBMST_CONTINUATION", float(sl[-1][1]), sl[-1][2]
-    if bias == "BEARISH" and range_pos >= 0.42 and len(sl) >= 2 and len(sh) >= 1:
-        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.9988:
+    if bias == "BEARISH" and range_pos >= 0.38 and len(sl) >= 2 and len(sh) >= 1:
+        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.9985:
             return "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), sh[-1][2]
 
     return None, None, None, None
@@ -224,13 +223,13 @@ def _detect_m5_entry(
     if np.isnan(atr_now) or atr_now <= 0:
         return None
 
-    start_idx = max(4, len(m5_c) - 13)
+    start_idx = max(4, len(m5_c) - 14)
     for idx in range(len(m5_c) - 4, start_idx - 1, -1):
         c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
         body = abs(float(c2["close"]) - float(c2["open"]))
         rng = float(c2["high"]) - float(c2["low"])
         c2_atr = float(c2["atr"]) if not np.isnan(c2["atr"]) else atr_now
-        if rng <= 0 or body < 1.05 * c2_atr or (body / rng) < 0.58:
+        if rng <= 0 or body < 1.00 * c2_atr or (body / rng) < 0.56:
             continue
 
         prior_window = m5_c.iloc[max(0, idx - 6) : idx + 1]
@@ -242,18 +241,15 @@ def _detect_m5_entry(
                 and float(c3["low"]) > float(c1["high"])
             ):
                 fvg_lo, fvg_hi = float(c1["high"]), float(c3["low"])
-                if (fvg_hi - fvg_lo) < 0.18 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.16 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
                 local_lo = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
                 if after["low"].min() < local_lo or after["close"].min() < fvg_lo:
                     continue
-                last_bar = m5_c.iloc[-1]
-                if (
-                    float(after.tail(3)["low"].min()) <= fvg_hi
-                    and float(last_bar["close"]) >= fvg_lo
-                    and float(last_bar["close"]) > float(last_bar["open"])
-                ):
+                recent_after = after.tail(2)
+                has_bull_reject = bool((recent_after["close"] > recent_after["open"]).any())
+                if float(after.tail(3)["low"].min()) <= fvg_hi and has_bull_reject:
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     sl, sl_dist, anchor_src = _select_structural_sl(
                         "BUY", mid, m15_sweep_extreme, local_lo, atr_now
@@ -269,18 +265,15 @@ def _detect_m5_entry(
                 and float(c3["high"]) < float(c1["low"])
             ):
                 fvg_lo, fvg_hi = float(c3["high"]), float(c1["low"])
-                if (fvg_hi - fvg_lo) < 0.18 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.16 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
                 local_hi = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
                 if after["high"].max() > local_hi or after["close"].max() > fvg_hi:
                     continue
-                last_bar = m5_c.iloc[-1]
-                if (
-                    float(after.tail(3)["high"].max()) >= fvg_lo
-                    and float(last_bar["close"]) <= fvg_hi
-                    and float(last_bar["close"]) < float(last_bar["open"])
-                ):
+                recent_after = after.tail(2)
+                has_bear_reject = bool((recent_after["close"] < recent_after["open"]).any())
+                if float(after.tail(3)["high"].max()) >= fvg_lo and has_bear_reject:
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     sl, sl_dist, anchor_src = _select_structural_sl(
                         "SELL", mid, m15_sweep_extreme, local_hi, atr_now
@@ -381,4 +374,3 @@ def evaluate_xauusd_setup(
         "h4": h4_state,
         "h1": h1_state,
     }
-
