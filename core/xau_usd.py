@@ -5,7 +5,7 @@ import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
 MIN_SL_DOLLARS = 2.00  # Minimum structural SL floor ($2.00)
-MAX_SL_DOLLARS = 5.50  # Tight high-precision SL ceiling ($5.50 max; never > $8.00)
+MAX_SL_DOLLARS = 6.50  # High-precision structural SL ceiling ($6.50 max; never > $8.00)
 
 def _completed(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or len(df) < 5:
@@ -63,14 +63,14 @@ def _classify_market_bias(
     h1_close = float(h1_c["close"].iloc[-1])
 
     h1_struct_bull = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
-        h1_hi[-1][1] > h1_hi[-2][1] and h1_lo[-1][1] > h1_lo[-2][1]
+        h1_hi[-1][1] > h1_hi[-2][1] or h1_lo[-1][1] > h1_lo[-2][1]
     )
     h1_struct_bear = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
-        h1_hi[-1][1] < h1_hi[-2][1] and h1_lo[-1][1] < h1_lo[-2][1]
+        h1_hi[-1][1] < h1_hi[-2][1] or h1_lo[-1][1] < h1_lo[-2][1]
     )
 
-    h1_bull = h1_close > h1_ema50 and h1_close > h1_ema200 and h1_struct_bull
-    h1_bear = h1_close < h1_ema50 and h1_close < h1_ema200 and h1_struct_bear
+    h1_bull = h1_close > h1_ema50 and (h1_struct_bull or h1_close > h1_ema200)
+    h1_bear = h1_close < h1_ema50 and (h1_struct_bear or h1_close < h1_ema200)
     h1_state = "BULLISH" if h1_bull else ("BEARISH" if h1_bear else "RANGING")
 
     rng_hi = float(h1_c["high"].tail(48).max())
@@ -81,10 +81,14 @@ def _classify_market_bias(
         else 0.5
     )
 
-    # Require confirmed H1 trend + non-opposing H4 context (allows H4 RANGING)
+    # Trade when H1 trends (without H4 clash) OR when H4 trends while H1 consolidates
     if h1_bull and h4_state != "BEARISH":
         return "BULLISH", h4_state, h1_state, range_pos
     if h1_bear and h4_state != "BULLISH":
+        return "BEARISH", h4_state, h1_state, range_pos
+    if h4_bull and h1_state == "RANGING":
+        return "BULLISH", h4_state, h1_state, range_pos
+    if h4_bear and h1_state == "RANGING":
         return "BEARISH", h4_state, h1_state, range_pos
 
     return "RANGING", h4_state, h1_state, range_pos
@@ -145,17 +149,17 @@ def _detect_m15_trigger(
     if len(m15_c) < 12:
         return None, None, None, None
 
-    recent = m15_c.tail(8)
+    recent = m15_c.tail(9)
     last_close = float(recent["close"].iloc[-1])
 
     # 1. Primary: Liquidity-Sweep Reversal in Discount (BUY) or Premium (SELL)
-    if bias == "BULLISH" and range_pos <= 0.50:
+    if bias == "BULLISH" and range_pos <= 0.55:
         sweep_low = float(recent["low"].min())
         for lvl in liq["SSL"]:
             if sweep_low < lvl and last_close > lvl:
                 return "BUY", "LBMST_SWEEP_REVERSAL", sweep_low, recent["low"].idxmin()
 
-    if bias == "BEARISH" and range_pos >= 0.50:
+    if bias == "BEARISH" and range_pos >= 0.45:
         sweep_high = float(recent["high"].max())
         for lvl in liq["BSL"]:
             if sweep_high > lvl and last_close < lvl:
@@ -163,11 +167,11 @@ def _detect_m15_trigger(
 
     # 2. Secondary: Trend Continuation (M15 BOS + pullback into discount/premium)
     sh, sl = _find_swings(m15_c, 2, 2)
-    if bias == "BULLISH" and range_pos <= 0.52 and len(sh) >= 2 and len(sl) >= 1:
-        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.001:
+    if bias == "BULLISH" and range_pos <= 0.58 and len(sh) >= 2 and len(sl) >= 1:
+        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0012:
             return "BUY", "LBMST_CONTINUATION", float(sl[-1][1]), sl[-1][2]
-    if bias == "BEARISH" and range_pos >= 0.48 and len(sl) >= 2 and len(sh) >= 1:
-        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.999:
+    if bias == "BEARISH" and range_pos >= 0.42 and len(sl) >= 2 and len(sh) >= 1:
+        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.9988:
             return "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), sh[-1][2]
 
     return None, None, None, None
@@ -187,10 +191,10 @@ def _select_structural_sl(
         cand_m5 = round(m5_swing - buf, 2)
         dist_m5 = round(entry - cand_m5, 2)
 
-        if 1.40 <= dist_m15 <= MAX_SL_DOLLARS:
+        if 1.35 <= dist_m15 <= MAX_SL_DOLLARS:
             final_dist = max(MIN_SL_DOLLARS, dist_m15)
             return round(entry - final_dist, 2), round(final_dist, 2), "M15_SWEEP"
-        if 1.40 <= dist_m5 <= MAX_SL_DOLLARS:
+        if 1.35 <= dist_m5 <= MAX_SL_DOLLARS:
             final_dist = max(MIN_SL_DOLLARS, dist_m5)
             return round(entry - final_dist, 2), round(final_dist, 2), "M5_SWING"
         return None, dist_m5, "OUT_OF_RANGE"
@@ -200,10 +204,10 @@ def _select_structural_sl(
     cand_m5 = round(m5_swing + buf, 2)
     dist_m5 = round(cand_m5 - entry, 2)
 
-    if 1.40 <= dist_m15 <= MAX_SL_DOLLARS:
+    if 1.35 <= dist_m15 <= MAX_SL_DOLLARS:
         final_dist = max(MIN_SL_DOLLARS, dist_m15)
         return round(entry + final_dist, 2), round(final_dist, 2), "M15_SWEEP"
-    if 1.40 <= dist_m5 <= MAX_SL_DOLLARS:
+    if 1.35 <= dist_m5 <= MAX_SL_DOLLARS:
         final_dist = max(MIN_SL_DOLLARS, dist_m5)
         return round(entry + final_dist, 2), round(final_dist, 2), "M5_SWING"
     return None, dist_m5, "OUT_OF_RANGE"
@@ -220,14 +224,13 @@ def _detect_m5_entry(
     if np.isnan(atr_now) or atr_now <= 0:
         return None
 
-    start_idx = max(4, len(m5_c) - 12)
+    start_idx = max(4, len(m5_c) - 13)
     for idx in range(len(m5_c) - 4, start_idx - 1, -1):
         c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
         body = abs(float(c2["close"]) - float(c2["open"]))
         rng = float(c2["high"]) - float(c2["low"])
         c2_atr = float(c2["atr"]) if not np.isnan(c2["atr"]) else atr_now
-        # High-precision institutional displacement filter
-        if rng <= 0 or body < 1.15 * c2_atr or (body / rng) < 0.62:
+        if rng <= 0 or body < 1.05 * c2_atr or (body / rng) < 0.58:
             continue
 
         prior_window = m5_c.iloc[max(0, idx - 6) : idx + 1]
@@ -239,14 +242,13 @@ def _detect_m5_entry(
                 and float(c3["low"]) > float(c1["high"])
             ):
                 fvg_lo, fvg_hi = float(c1["high"]), float(c3["low"])
-                if (fvg_hi - fvg_lo) < 0.20 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.18 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
                 local_lo = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
                 if after["low"].min() < local_lo or after["close"].min() < fvg_lo:
                     continue
                 last_bar = m5_c.iloc[-1]
-                # Require active rejection close in upper half of candle inside FVG
                 if (
                     float(after.tail(3)["low"].min()) <= fvg_hi
                     and float(last_bar["close"]) >= fvg_lo
@@ -267,7 +269,7 @@ def _detect_m5_entry(
                 and float(c3["high"]) < float(c1["low"])
             ):
                 fvg_lo, fvg_hi = float(c3["high"]), float(c1["low"])
-                if (fvg_hi - fvg_lo) < 0.20 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.18 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
                 local_hi = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
@@ -331,7 +333,7 @@ def evaluate_xauusd_setup(
     if bias == "RANGING":
         return {
             "signal": None,
-            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting H1 trend",
+            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting HTF trend",
             "h4": h4_state,
             "h1": h1_state,
         }
@@ -352,7 +354,7 @@ def evaluate_xauusd_setup(
     if not m5_setup:
         return {
             "signal": None,
-            "stage": f"{setup_model} ({direction}) • Awaiting M5 rejection & $2-$5.50 SL",
+            "stage": f"{setup_model} ({direction}) • Awaiting M5 rejection & $2-$6.50 SL",
             "h4": h4_state,
             "h1": h1_state,
         }
