@@ -21,7 +21,6 @@ from ai.setup_classifier import AFISShadowClassifier
 router = APIRouter()
 _FEED_CACHE: dict[str, tuple[float, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]] = {}
 
-
 def _dash_redirect(section: str = "", ok: str = "", warn: str = "") -> RedirectResponse:
     params = []
     if section:
@@ -33,7 +32,6 @@ def _dash_redirect(section: str = "", ok: str = "", warn: str = "") -> RedirectR
     qs = f"?{'&'.join(params)}" if params else ""
     anchor = f"#sec-{section}" if section else ""
     return RedirectResponse(url=f"/dashboard{qs}{anchor}", status_code=303)
-
 
 def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
     uname = user["username"]
@@ -110,7 +108,6 @@ def _extract_trade_date(row: dict, user_zi) -> str:
         return sval
     return "-"
 
-
 def _compute_trade_rr_display(row: dict) -> str:
     try:
         entry = float(row.get("entry_price") or 0.0)
@@ -131,7 +128,6 @@ def _compute_trade_rr_display(row: dict) -> str:
         except Exception:
             return f"1:{raw_rr}"
     return "-"
-
 
 def _format_journal_result(status_up: str, pnl_val: float | None) -> tuple[str, bool, bool]:
     if status_up == "OPEN":
@@ -163,7 +159,6 @@ def _build_execution_notice(cfg: dict, raw_status: str, status_msg: str) -> str:
     if status_msg:
         return status_msg
     return "Connected and scanning GBPUSD & XAUUSD — waiting for all 4 ALMS steps to align."
-
 
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard_page(
@@ -267,7 +262,6 @@ async def dashboard_page(
     )
     return templates.TemplateResponse("dashboard.html", ctx)
 
-
 @router.get("/expired", response_class=HTMLResponse)
 async def expired_page(request: Request):
     user = get_current_user(request)
@@ -309,7 +303,6 @@ async def toggle_engine(request: Request, bot_running: str = Form("1")):
         ok="Engine started" if running else "Engine paused",
     )
 
-
 @router.post("/dashboard/risk")
 async def save_risk(
     request: Request,
@@ -340,7 +333,6 @@ async def save_risk(
             new_cfg["bot_running"], new_cfg["risk_per_trade_pct"]
         )
     return _dash_redirect(section="risk", ok="Risk settings updated")
-
 
 @router.post("/dashboard/broker")
 async def save_broker(
@@ -410,7 +402,6 @@ async def trigger_demo_test(request: Request, symbol: str = Form("GBPUSD")):
         ok=f"Queued {sym_clean} demo roundtrip test — worker will execute & close within 60s",
     )
 
-
 @router.post("/dashboard/telegram")
 async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
     user = get_current_user(request)
@@ -423,11 +414,9 @@ async def save_telegram(request: Request, telegram_chat_id: str = Form("")):
     )
     return _dash_redirect(section="engine", ok="Telegram Chat ID saved")
 
-
 @router.get("/dashboard/scan")
 async def scan_page_get():
     return _dash_redirect(section="scan")
-
 
 def _load_cached_ohlcv(sym: str, tick: str):
     now_ts = time.time()
@@ -504,6 +493,7 @@ def _scan_single_pair_sync(
         daily_loss_limit_pct=scan_daily_loss,
         symbol=sym,
         ai_classifier=ai_shadow,
+        cloud=cloud,
     )
     net = round(bal - 10000.0, 2)
     wr = round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1) if not t_df.empty else 0.0
@@ -560,7 +550,6 @@ def _scan_single_pair_sync(
             "tp": f"{s['tp']:.{digits}f}",
         }
     return pair_card, qual
-
 
 @router.post("/dashboard/scan", response_class=HTMLResponse)
 async def run_scanner(request: Request, symbol: str = Form("GBPUSD")):
