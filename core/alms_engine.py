@@ -3,13 +3,11 @@ import pandas as pd
 import numpy as np
 from dataclasses import dataclass
 
-
 @dataclass
 class LiquidityPool:
     level: float
     pool_type: str
     timestamp: pd.Timestamp
-
 
 @dataclass
 class FVGZone:
@@ -18,7 +16,6 @@ class FVGZone:
     bottom: float
     midpoint: float
     created_at: pd.Timestamp
-
 
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data = df.copy()
@@ -41,7 +38,6 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data["ema_50_slope"] = (data["ema_50"] - data["ema_50"].shift(5)) / data["atr_14"]
     return data
 
-
 def classify_regime(df: pd.DataFrame) -> str:
     if len(df) < 205:
         return "INSUFFICIENT_DATA"
@@ -58,7 +54,6 @@ def classify_regime(df: pd.DataFrame) -> str:
         return "BEARISH"
     return "RANGING"
 
-
 def find_swings(df: pd.DataFrame, lookback: int = 5):
     highs, lows = [], []
     for i in range(lookback, len(df) - lookback):
@@ -67,7 +62,6 @@ def find_swings(df: pd.DataFrame, lookback: int = 5):
         if df["low"].iloc[i] == df["low"].iloc[i - lookback : i + lookback + 1].min():
             lows.append(LiquidityPool(df["low"].iloc[i], "SWING_LOW", df.index[i]))
     return highs, lows
-
 
 def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, min_rr: float = 2.0) -> dict:
     max_tier_rr = max(2, min(5, int(math.floor(float(min_rr or 2.0) + 1e-9))))
@@ -131,7 +125,6 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
     if not fvg:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
 
-
     recent_m5 = m5.tail(3)
     entry = fvg.midpoint
     buffer = 0.25 * mss["atr"]
@@ -140,14 +133,14 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
         sl = sweep["sweep_extreme"] - buffer
         risk_dist = entry - sl
         valid_targets = sorted([h.level for h in highs if (h.level - entry) >= floor_min_rr * risk_dist]) if risk_dist > 0 else []
-        raw_tp = valid_targets[-1] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
+        raw_tp = valid_targets[0] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
         reward_dist = raw_tp - entry
     else:
         ok = any((r["high"] >= fvg.bottom and r["close"] <= fvg.top and r["close"] < r["open"]) for _, r in recent_m5.iterrows())
         sl = sweep["sweep_extreme"] + buffer
         risk_dist = sl - entry
         valid_targets = sorted([l.level for l in lows if (entry - l.level) >= floor_min_rr * risk_dist], reverse=True) if risk_dist > 0 else []
-        raw_tp = valid_targets[-1] if valid_targets else min([l.level for l in lows if l.level < entry], default=0.0)
+        raw_tp = valid_targets[0] if valid_targets else min([l.level for l in lows if l.level < entry], default=0.0)
         reward_dist = entry - raw_tp
 
     if not ok or risk_dist <= 0 or reward_dist <= 0:
@@ -167,7 +160,6 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
         "h1": reg_h1,
         "stage": f"QUALIFIED {direction} SETUP (1:{selected_tier_rr} R:R)",
     }
-
 
 def run_mobile_backtest(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, risk_pct: float, min_rr: float, start_bal: float = 10000.0):
     balance = start_bal
@@ -234,5 +226,4 @@ def run_mobile_backtest(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
             }
 
     return pd.DataFrame(trades), balance
-
 
