@@ -25,7 +25,10 @@ def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
 
 def _find_swings(
     df: pd.DataFrame, left: int = 2, right: int = 2
-) -> tuple[list[tuple[int, float, pd.Timestamp]], list[tuple[int, float, pd.Timestamp]]]:
+) -> tuple[
+    list[tuple[int, float, pd.Timestamp]],
+    list[tuple[int, float, pd.Timestamp]],
+]:
     highs, lows = [], []
     h_vals, l_vals = df["high"].values, df["low"].values
     idx_vals = df.index
@@ -36,32 +39,34 @@ def _find_swings(
             lows.append((i, float(l_vals[i]), idx_vals[i]))
     return highs, lows
 
-
-def _classify_htf_regime(h4: pd.DataFrame, h1: pd.DataFrame) -> str:
+def _classify_htf_regime(
+    h4: pd.DataFrame, h1: pd.DataFrame
+) -> tuple[str, str, str]:
     h4_c = _completed(h4)
     h1_c = _completed(h1)
     if len(h4_c) < 30 or len(h1_c) < 205:
-        return "RANGING"
+        return "RANGING", "RANGING", "RANGING"
 
     h4_hi, h4_lo = _find_swings(h4_c, 2, 2)
     h1_hi, h1_lo = _find_swings(h1_c, 2, 2)
     if len(h4_hi) < 2 or len(h4_lo) < 2 or len(h1_hi) < 2 or len(h1_lo) < 2:
-        return "RANGING"
+        return "RANGING", "RANGING", "RANGING"
 
     h4_bull = h4_hi[-1][1] > h4_hi[-2][1] and h4_lo[-1][1] > h4_lo[-2][1]
     h4_bear = h4_hi[-1][1] < h4_hi[-2][1] and h4_lo[-1][1] < h4_lo[-2][1]
+    h4_state = "BULLISH" if h4_bull else ("BEARISH" if h4_bear else "RANGING")
 
     h1_bull = h1_hi[-1][1] > h1_hi[-2][1] and h1_lo[-1][1] > h1_lo[-2][1]
     h1_bear = h1_hi[-1][1] < h1_hi[-2][1] and h1_lo[-1][1] < h1_lo[-2][1]
-
     ema200 = float(h1_c["close"].ewm(span=200, adjust=False).mean().iloc[-1])
     h1_close = float(h1_c["close"].iloc[-1])
 
     if h4_bull and (h1_bull or h1_close > ema200):
-        return "BULLISH"
+        return "BULLISH", h4_state, "BULLISH"
     if h4_bear and (h1_bear or h1_close < ema200):
-        return "BEARISH"
-    return "RANGING"
+        return "BEARISH", h4_state, "BEARISH"
+    h1_state = "BULLISH" if h1_bull else ("BEARISH" if h1_bear else "RANGING")
+    return "RANGING", h4_state, h1_state
 
 
 def _map_liquidity(
@@ -114,7 +119,6 @@ def _map_liquidity(
         "SSL": sorted(set(round(x, 2) for x in ssl)),
     }
 
-
 def _detect_m15_trigger(
     m15: pd.DataFrame, regime: str, liq: dict[str, list[float]]
 ) -> tuple[str | None, float | None, object]:
@@ -125,7 +129,7 @@ def _detect_m15_trigger(
     recent = m15_c.tail(6)
     last_close = float(recent["close"].iloc[-1])
 
-    # 1. Primary: Liquidity-Sweep Reversal (returns exact sweep extreme + timestamp)
+    # Primary: Liquidity-Sweep Reversal (exact sweep extreme + timestamp)
     if regime == "BULLISH":
         for lvl in liq["SSL"]:
             sweep_low = float(recent["low"].min())
@@ -140,7 +144,7 @@ def _detect_m15_trigger(
                 sweep_ts = recent["high"].idxmax()
                 return "LBMST_SWEEP_REVERSAL", sweep_high, sweep_ts
 
-    # 2. Secondary: Trend Continuation (M15 BOS + retracement into demand/supply)
+    # Secondary: Trend Continuation (M15 BOS + pullback into demand/supply)
     sh, sl = _find_swings(m15_c, 2, 2)
     if regime == "BULLISH" and len(sh) >= 2 and len(sl) >= 1:
         if last_close > sh[-1][1] and float(recent["low"].min()) <= sh[-2][1]:
@@ -214,7 +218,6 @@ def _detect_m5_entry(
                     return {"entry": mid, "atr": atr_now, "sweep_anchor": anchor_high}
     return None
 
-
 def _select_discrete_rr(
     direction: str,
     entry: float,
@@ -257,19 +260,29 @@ def evaluate_xauusd_setup(
     h4: pd.DataFrame,
     min_rr: float = 2.0,
 ) -> dict:
-    regime = _classify_htf_regime(h4, h1)
+    regime, h4_state, h1_state = _classify_htf_regime(h4, h1)
     if regime == "RANGING":
-        return {"signal": None, "stage": "HTF Ranging"}
+        return {"signal": None, "stage": "HTF Ranging", "h4": h4_state, "h1": h1_state}
 
     direction = "BUY" if regime == "BULLISH" else "SELL"
     liq = _map_liquidity(h4, h1, m15)
     setup_model, sweep_lvl, sweep_ts = _detect_m15_trigger(m15, regime, liq)
     if not setup_model or sweep_lvl is None:
-        return {"signal": None, "stage": f"{regime} • Awaiting M15 sweep/BOS"}
+        return {
+            "signal": None,
+            "stage": f"{regime} • Awaiting M15 sweep/BOS",
+            "h4": h4_state,
+            "h1": h1_state,
+        }
 
     m5_setup = _detect_m5_entry(m5, direction, sweep_lvl)
     if not m5_setup:
-        return {"signal": None, "stage": f"{setup_model} • Awaiting M5 FVG retest"}
+        return {
+            "signal": None,
+            "stage": f"{setup_model} • Awaiting M5 FVG retest",
+            "h4": h4_state,
+            "h1": h1_state,
+        }
 
     atr_m5 = m5_setup["atr"]
     buffer = round(max(0.20, 0.25 * atr_m5), 2)
@@ -287,6 +300,8 @@ def evaluate_xauusd_setup(
         return {
             "signal": None,
             "stage": f"Rejected SL ${sl_distance:.2f} (max ${MAX_SL_DOLLARS:.2f})",
+            "h4": h4_state,
+            "h1": h1_state,
         }
 
     rr_tier, take_profit = _select_discrete_rr(
@@ -303,6 +318,6 @@ def evaluate_xauusd_setup(
             "sweep_time": str(sweep_ts),
         },
         "stage": f"{setup_model} Ready (SL ${sl_distance:.2f} | 1:{int(rr_tier)})",
+        "h4": h4_state,
+        "h1": h1_state,
     }
-
-
