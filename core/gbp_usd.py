@@ -1,9 +1,326 @@
+from __future__ import annotations
 import math
+from zoneinfo import ZoneInfo
+import numpy as np
 import pandas as pd
-from core.alms_engine import compute_indicators, classify_regime, find_swings, FVGZone
 
-GBPUSD_MIN_SL = 0.0008  # 8 pips minimum SL
-GBPUSD_MAX_SL = 0.0028  # 28 pips maximum SL
+NY_TZ = ZoneInfo("America/New_York")
+GBPUSD_MIN_SL = 0.0006  # 6.0 pips minimum structural SL floor
+GBPUSD_MAX_SL = 0.0015  # 15.0 pips hard structural SL ceiling
+
+def _completed(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or len(df) < 5:
+        return pd.DataFrame()
+    return df.iloc[:-1].copy()
+
+def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    high, low, close = df["high"], df["low"], df["close"]
+    prev_close = close.shift(1)
+    tr = pd.concat(
+        [high - low, (high - prev_close).abs(), (low - prev_close).abs()],
+        axis=1,
+    ).max(axis=1)
+    return tr.rolling(period).mean()
+
+def _find_swings(
+    df: pd.DataFrame, left: int = 2, right: int = 2
+) -> tuple[
+    list[tuple[int, float, pd.Timestamp]],
+    list[tuple[int, float, pd.Timestamp]],
+]:
+    highs, lows = [], []
+    h_vals, l_vals = df["high"].values, df["low"].values
+    idx_vals = df.index
+    for i in range(left, len(df) - right):
+        if h_vals[i] == max(h_vals[i - left : i + right + 1]):
+            highs.append((i, float(h_vals[i]), idx_vals[i]))
+        if l_vals[i] == min(l_vals[i - left : i + right + 1]):
+            lows.append((i, float(l_vals[i]), idx_vals[i]))
+    return highs, lows
+
+def _classify_market_bias(
+    h4: pd.DataFrame, h1: pd.DataFrame
+) -> tuple[str, str, str, float]:
+    h4_c = _completed(h4)
+    h1_c = _completed(h1)
+    if len(h4_c) < 25 or len(h1_c) < 60:
+        return "RANGING", "RANGING", "RANGING", 0.5
+
+    h4_hi, h4_lo = _find_swings(h4_c.tail(60), 2, 2)
+    h1_hi, h1_lo = _find_swings(h1_c.tail(80), 2, 2)
+
+    h4_ema50 = float(h4_c["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+    h4_close = float(h4_c["close"].iloc[-1])
+    h4_bull = h4_close > h4_ema50 and (
+        len(h4_lo) < 2 or h4_lo[-1][1] >= h4_lo[-2][1] * 0.999
+    )
+    h4_bear = h4_close < h4_ema50 and (
+        len(h4_hi) < 2 or h4_hi[-1][1] <= h4_hi[-2][1] * 1.001
+    )
+    h4_state = "BULLISH" if h4_bull else ("BEARISH" if h4_bear else "RANGING")
+
+    h1_ema50 = float(h1_c["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+    h1_ema200 = float(h1_c["close"].ewm(span=200, adjust=False).mean().iloc[-1])
+    h1_close = float(h1_c["close"].iloc[-1])
+
+    h1_struct_bull = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
+        h1_hi[-1][1] > h1_hi[-2][1] or h1_lo[-1][1] > h1_lo[-2][1]
+    )
+    h1_struct_bear = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
+        h1_hi[-1][1] < h1_hi[-2][1] or h1_lo[-1][1] < h1_lo[-2][1]
+    )
+
+    h1_bull = h1_close > h1_ema50 and (h1_struct_bull or h1_close > h1_ema200)
+    h1_bear = h1_close < h1_ema50 and (h1_struct_bear or h1_close < h1_ema200)
+    h1_state = "BULLISH" if h1_bull else ("BEARISH" if h1_bear else "RANGING")
+
+    rng_hi = float(h1_c["high"].tail(48).max())
+    rng_lo = float(h1_c["low"].tail(48).min())
+    range_pos = (
+        (h1_close - rng_lo) / (rng_hi - rng_lo)
+        if rng_hi > rng_lo
+        else 0.5
+    )
+
+    # Blueprint Sec 3: H1 primary directional driver; H4 is context, not an absolute veto
+    if h1_bull and h4_state != "BEARISH":
+        return "BULLISH", h4_state, h1_state, range_pos
+    if h1_bear and h4_state != "BULLISH":
+        return "BEARISH", h4_state, h1_state, range_pos
+    if h4_bull and h1_state == "RANGING":
+        return "BULLISH", h4_state, h1_state, range_pos
+    if h4_bear and h1_state == "RANGING":
+        return "BEARISH", h4_state, h1_state, range_pos
+
+    return "RANGING", h4_state, h1_state, range_pos
+
+def _map_liquidity(
+    h4: pd.DataFrame, h1: pd.DataFrame, m15: pd.DataFrame
+) -> dict[str, list[float]]:
+    h1_c = _completed(h1).tail(100)
+    m15_c = _completed(m15).tail(160)
+    bsl, ssl = [], []
+
+    for df_tf in (_completed(h4).tail(80), h1_c):
+        sh, sl = _find_swings(df_tf, 2, 2)
+        if sh:
+            bsl.extend([p for _, p, _ in sh[-4:]])
+        if sl:
+            ssl.extend([p for _, p, _ in sl[-4:]])
+
+    if len(m15_c) > 20 and isinstance(m15_c.index, pd.DatetimeIndex):
+        idx_ny = (
+            m15_c.index.tz_convert(NY_TZ)
+            if m15_c.index.tzinfo
+            else m15_c.index.tz_localize("UTC").tz_convert(NY_TZ)
+        )
+        ny_dates = idx_ny.date
+        ny_hours = idx_ny.hour
+        cur_day = ny_dates[-1]
+        prev_days = ny_dates[ny_dates < cur_day]
+        if len(prev_days) > 0:
+            prev_mask = ny_dates == prev_days[-1]
+            bsl.append(float(m15_c["high"].values[prev_mask].max()))
+            ssl.append(float(m15_c["low"].values[prev_mask].min()))
+
+        asia_mask = (ny_dates == cur_day) & (ny_hours < 3)
+        if asia_mask.any():
+            bsl.append(float(m15_c["high"].values[asia_mask].max()))
+            ssl.append(float(m15_c["low"].values[asia_mask].min()))
+
+    m15_sh, m15_sl = _find_swings(m15_c.tail(80), 2, 2)
+    bsl.extend([p for _, p, _ in m15_sh[-4:]])
+    ssl.extend([p for _, p, _ in m15_sl[-4:]])
+
+    # Equal Highs / Lows within 1.5 pips (0.00015)
+    for i in range(1, len(m15_sh)):
+        if abs(m15_sh[i][1] - m15_sh[i - 1][1]) <= 0.00015:
+            bsl.append(max(m15_sh[i][1], m15_sh[i - 1][1]))
+    for i in range(1, len(m15_sl)):
+        if abs(m15_sl[i][1] - m15_sl[i - 1][1]) <= 0.00015:
+            ssl.append(min(m15_sl[i][1], m15_sl[i - 1][1]))
+
+    return {
+        "BSL": sorted(set(round(x, 5) for x in bsl)),
+        "SSL": sorted(set(round(x, 5) for x in ssl)),
+    }
+
+def _detect_m15_trigger(
+    m15: pd.DataFrame,
+    bias: str,
+    range_pos: float,
+    liq: dict[str, list[float]],
+) -> tuple[str | None, str | None, float | None, object]:
+    m15_c = _completed(m15).tail(32)
+    if len(m15_c) < 12:
+        return None, None, None, None
+
+    recent = m15_c.tail(10)
+    last_close = float(recent["close"].iloc[-1])
+
+    # 1. Primary (Sec 5): Liquidity-Sweep Reversal in Discount (BUY) or Premium (SELL)
+    if bias in ("BULLISH", "RANGING") and range_pos <= 0.58:
+        sweep_low = float(recent["low"].min())
+        for lvl in liq["SSL"]:
+            if sweep_low < lvl and last_close > lvl:
+                return "BUY", "GBP_SWEEP_REVERSAL", sweep_low, recent["low"].idxmin()
+
+    if bias in ("BEARISH", "RANGING") and range_pos >= 0.42:
+        sweep_high = float(recent["high"].max())
+        for lvl in liq["BSL"]:
+            if sweep_high > lvl and last_close < lvl:
+                return "SELL", "GBP_SWEEP_REVERSAL", sweep_high, recent["high"].idxmax()
+
+    # 2. Secondary (Sec 6): Trend-Continuation Pullback after confirmed M15 BOS
+    sh, sl = _find_swings(m15_c, 2, 2)
+    if bias == "BULLISH" and range_pos <= 0.62 and len(sh) >= 2 and len(sl) >= 1:
+        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] + 0.0003:
+            return "BUY", "GBP_CONTINUATION", float(sl[-1][1]), sl[-1][2]
+    if bias == "BEARISH" and range_pos >= 0.38 and len(sl) >= 2 and len(sh) >= 1:
+        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] - 0.0003:
+            return "SELL", "GBP_CONTINUATION", float(sh[-1][1]), sh[-1][2]
+
+    return None, None, None, None
+
+def _select_structural_sl(
+    direction: str,
+    entry: float,
+    m15_sweep: float,
+    m5_swing: float,
+    atr_m5: float,
+) -> tuple[float | None, float, str]:
+    buf = round(max(0.00010, 0.20 * atr_m5), 5)
+
+    if direction == "BUY":
+        cand_m15 = round(m15_sweep - buf, 5)
+        dist_m15 = round(entry - cand_m15, 5)
+        cand_m5 = round(m5_swing - buf, 5)
+        dist_m5 = round(entry - cand_m5, 5)
+
+        if 0.00040 <= dist_m15 <= GBPUSD_MAX_SL:
+            final_dist = max(GBPUSD_MIN_SL, dist_m15)
+            return round(entry - final_dist, 5), round(final_dist, 5), "M15_SWEEP"
+        if 0.00040 <= dist_m5 <= GBPUSD_MAX_SL:
+            final_dist = max(GBPUSD_MIN_SL, dist_m5)
+            return round(entry - final_dist, 5), round(final_dist, 5), "M5_SWING"
+        return None, dist_m5, "OUT_OF_RANGE"
+
+    cand_m15 = round(m15_sweep + buf, 5)
+    dist_m15 = round(cand_m15 - entry, 5)
+    cand_m5 = round(m5_swing + buf, 5)
+    dist_m5 = round(cand_m5 - entry, 5)
+
+    if 0.00040 <= dist_m15 <= GBPUSD_MAX_SL:
+        final_dist = max(GBPUSD_MIN_SL, dist_m15)
+        return round(entry + final_dist, 5), round(final_dist, 5), "M15_SWEEP"
+    if 0.00040 <= dist_m5 <= GBPUSD_MAX_SL:
+        final_dist = max(GBPUSD_MIN_SL, dist_m5)
+        return round(entry + final_dist, 5), round(final_dist, 5), "M5_SWING"
+    return None, dist_m5, "OUT_OF_RANGE"
+
+def _detect_m5_entry(
+    m5: pd.DataFrame, direction: str, m15_sweep_extreme: float
+) -> dict | None:
+    m5_c = _completed(m5).tail(40).copy()
+    if len(m5_c) < 20:
+        return None
+
+    m5_c["atr"] = _compute_atr(m5_c, 14)
+    atr_now = float(m5_c["atr"].iloc[-1])
+    if np.isnan(atr_now) or atr_now <= 0:
+        return None
+
+    start_idx = max(4, len(m5_c) - 14)
+    for idx in range(len(m5_c) - 4, start_idx - 1, -1):
+        c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
+        body = abs(float(c2["close"]) - float(c2["open"]))
+        rng = float(c2["high"]) - float(c2["low"])
+        c2_atr = float(c2["atr"]) if not np.isnan(c2["atr"]) else atr_now
+        if rng <= 0 or body < 1.00 * c2_atr or (body / rng) < 0.56:
+            continue
+
+        prior_window = m5_c.iloc[max(0, idx - 6) : idx + 1]
+        if direction == "BUY":
+            internal_hi = float(prior_window["high"].max())
+            if (
+                c2["close"] > c2["open"]
+                and float(c2["close"]) > internal_hi
+                and float(c3["low"]) > float(c1["high"])
+            ):
+                fvg_lo, fvg_hi = float(c1["high"]), float(c3["low"])
+                if (fvg_hi - fvg_lo) < 0.16 * atr_now:
+                    continue
+                after = m5_c.iloc[idx + 2 :]
+                local_lo = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
+                if after["low"].min() < local_lo or after["close"].min() < fvg_lo:
+                    continue
+                recent_after = after.tail(2)
+                has_bull_reject = bool((recent_after["close"] > recent_after["open"]).any())
+                if float(after.tail(3)["low"].min()) <= fvg_hi and has_bull_reject:
+                    mid = round((fvg_lo + fvg_hi) / 2.0, 5)
+                    sl, sl_dist, anchor_src = _select_structural_sl(
+                        "BUY", mid, m15_sweep_extreme, local_lo, atr_now
+                    )
+                    if sl is not None:
+                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src}
+
+        elif direction == "SELL":
+            internal_lo = float(prior_window["low"].min())
+            if (
+                c2["close"] < c2["open"]
+                and float(c2["close"]) < internal_lo
+                and float(c3["high"]) < float(c1["low"])
+            ):
+                fvg_lo, fvg_hi = float(c3["high"]), float(c1["low"])
+                if (fvg_hi - fvg_lo) < 0.16 * atr_now:
+                    continue
+                after = m5_c.iloc[idx + 2 :]
+                local_hi = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
+                if after["high"].max() > local_hi or after["close"].max() > fvg_hi:
+                    continue
+                recent_after = after.tail(2)
+                has_bear_reject = bool((recent_after["close"] < recent_after["open"]).any())
+                if float(after.tail(3)["high"].max()) >= fvg_lo and has_bear_reject:
+                    mid = round((fvg_lo + fvg_hi) / 2.0, 5)
+                    sl, sl_dist, anchor_src = _select_structural_sl(
+                        "SELL", mid, m15_sweep_extreme, local_hi, atr_now
+                    )
+                    if sl is not None:
+                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src}
+    return None
+
+def _select_discrete_rr(
+    direction: str,
+    entry: float,
+    risk_dist: float,
+    min_rr: float,
+    liq: dict[str, list[float]],
+) -> tuple[float, float]:
+    capped_max = max(2, min(int(math.floor(float(min_rr or 2.0) + 1e-9)), 5))
+    allowed_tiers = list(range(2, capped_max + 1))
+
+    if direction == "BUY":
+        opposing = [lvl for lvl in liq["BSL"] if lvl > entry + (2.0 * risk_dist)]
+        nearest_liq = min(opposing) if opposing else None
+        chosen = allowed_tiers[0]
+        for tier in allowed_tiers:
+            target = entry + tier * risk_dist
+            if nearest_liq is None or target <= nearest_liq + 0.0002:
+                chosen = tier
+            else:
+                break
+        return float(chosen), round(entry + chosen * risk_dist, 5)
+
+    opposing = [lvl for lvl in liq["SSL"] if lvl < entry - (2.0 * risk_dist)]
+    nearest_liq = max(opposing) if opposing else None
+    chosen = allowed_tiers[0]
+    for tier in allowed_tiers:
+        target = entry - tier * risk_dist
+        if nearest_liq is None or target >= nearest_liq - 0.0002:
+            chosen = tier
+        else:
+            break
+    return float(chosen), round(entry - chosen * risk_dist, 5)
 
 def evaluate_gbpusd_setup(
     m5: pd.DataFrame,
@@ -12,126 +329,49 @@ def evaluate_gbpusd_setup(
     h4: pd.DataFrame,
     min_rr: float = 2.0,
 ) -> dict:
-    max_tier_rr = max(2, min(5, int(math.floor(float(min_rr or 2.0) + 1e-9))))
-    floor_min_rr = 2.0
-    reg_h4 = classify_regime(h4)
-    reg_h1 = classify_regime(h1)
-    if reg_h4 == "BULLISH" and reg_h1 in ("BULLISH", "RANGING"):
-        direction, side = "BUY", "BULLISH"
-    elif reg_h4 == "BEARISH" and reg_h1 in ("BEARISH", "RANGING"):
-        direction, side = "SELL", "BEARISH"
-    elif reg_h1 == "BULLISH" and reg_h4 != "BEARISH":
-        direction, side = "BUY", "BULLISH"
-    elif reg_h1 == "BEARISH" and reg_h4 != "BULLISH":
-        direction, side = "SELL", "BEARISH"
-    else:
-        return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": "Waiting H4+H1 Alignment"}
+    bias, h4_state, h1_state, range_pos = _classify_market_bias(h4, h1)
+    liq = _map_liquidity(h4, h1, m15)
 
-    m15_ind = compute_indicators(m15)
-    highs, lows = find_swings(m15_ind, lookback=4)
-    if len(highs) < 2 or len(lows) < 2:
-        return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": "Mapping M15 Swings"}
+    direction, setup_model, sweep_lvl, sweep_ts = _detect_m15_trigger(
+        m15, bias, range_pos, liq
+    )
+    if not direction or not setup_model or sweep_lvl is None:
+        return {
+            "signal": None,
+            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting GBPUSD liquidity sweep",
+            "h4": h4_state,
+            "h1": h1_state,
+        }
 
-    sweep = None
-    pools = lows if side == "BULLISH" else highs
-    for pool in reversed(pools):
-        for idx, row in m15_ind.tail(20).iterrows():
-            if idx <= pool.timestamp:
-                continue
-            if side == "BULLISH" and row["low"] < pool.level and row["close"] > pool.level:
-                sweep = {"swept_level": pool.level, "sweep_extreme": row["low"], "time": idx}
-                break
-            if side == "BEARISH" and row["high"] > pool.level and row["close"] < pool.level:
-                sweep = {"swept_level": pool.level, "sweep_extreme": row["high"], "time": idx}
-                break
-        if sweep:
-            break
-    if not sweep:
-        return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Scanning Liquidity Sweep"}
+    m5_setup = _detect_m5_entry(m5, direction, sweep_lvl)
+    if not m5_setup:
+        return {
+            "signal": None,
+            "stage": f"{setup_model} ({direction}) • Awaiting M5 FVG & 6–15p SL",
+            "h4": h4_state,
+            "h1": h1_state,
+        }
 
-    opposing_level = highs[-1].level if side == "BULLISH" else lows[-1].level
-    mss = None
-    for idx, row in m15_ind.tail(10).iterrows():
-        if idx < sweep["time"]:
-            continue
-        rng = row["high"] - row["low"]
-        body = abs(row["close"] - row["open"])
-        if rng > 0 and body >= 0.95 * row["atr_14"] and (body / rng) >= 0.52:
-            if (side == "BULLISH" and row["close"] > opposing_level) or (side == "BEARISH" and row["close"] < opposing_level):
-                mss = {"time": idx, "atr": row["atr_14"]}
-                break
-    if not mss:
-        return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Sweep Found -> Waiting Displacement MSS"}
+    entry = m5_setup["entry"]
+    stop_loss = m5_setup["sl"]
+    sl_distance = m5_setup["sl_dist"]
+    sl_pips = round(sl_distance * 10000.0, 1)
+    anchor_src = m5_setup["anchor_src"]
 
-    fvg = None
-    for i in range(len(m15_ind) - 3, max(len(m15_ind) - 12, 1), -1):
-        c1, c3 = m15_ind.iloc[i], m15_ind.iloc[i + 2]
-        if m15_ind.index[i + 2] < mss["time"]:
-            continue
-        if side == "BULLISH" and c3["low"] > c1["high"] and (c3["low"] - c1["high"]) >= 0.20 * c3["atr_14"]:
-            fvg = FVGZone("BULLISH", c3["low"], c1["high"], (c3["low"] + c1["high"]) / 2, m15_ind.index[i + 2])
-            break
-        if side == "BEARISH" and c3["high"] < c1["low"] and (c1["low"] - c3["high"]) >= 0.20 * c3["atr_14"]:
-            fvg = FVGZone("BEARISH", c1["low"], c3["high"], (c1["low"] + c3["high"]) / 2, m15_ind.index[i + 2])
-            break
-    if not fvg:
-        return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
-
-    recent_m5 = m5.tail(3)
-    latest_close = float(recent_m5["close"].iloc[-1])
-    entry = fvg.midpoint
-    buffer = 0.15 * mss["atr"]
-
-    if direction == "BUY":
-        touched_mid = any(
-            (r["low"] <= fvg.midpoint and r["close"] >= fvg.bottom and r["close"] > r["open"])
-            for _, r in recent_m5.iterrows()
-        )
-        sl = sweep["sweep_extreme"] - buffer
-        risk_dist = entry - sl
-        fresh_zone = latest_close <= (fvg.top + 0.5 * risk_dist)
-        ok = touched_mid and fresh_zone
-        if risk_dist > GBPUSD_MAX_SL:
-            return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > 28 pips cap)"}
-        if 0 < risk_dist < GBPUSD_MIN_SL:
-            risk_dist = GBPUSD_MIN_SL
-            sl = entry - risk_dist
-        valid_targets = sorted([h.level for h in highs if (h.level - entry) >= floor_min_rr * risk_dist]) if risk_dist > 0 else []
-        raw_tp = valid_targets[0] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
-        reward_dist = raw_tp - entry
-    else:
-        touched_mid = any(
-            (r["high"] >= fvg.midpoint and r["close"] <= fvg.top and r["close"] < r["open"])
-            for _, r in recent_m5.iterrows()
-        )
-        sl = sweep["sweep_extreme"] + buffer
-        risk_dist = sl - entry
-        fresh_zone = latest_close >= (fvg.bottom - 0.5 * risk_dist)
-        ok = touched_mid and fresh_zone
-        if risk_dist > GBPUSD_MAX_SL:
-            return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > 28 pips cap)"}
-        if 0 < risk_dist < GBPUSD_MIN_SL:
-            risk_dist = GBPUSD_MIN_SL
-            sl = entry + risk_dist
-        valid_targets = sorted([l.level for l in lows if (entry - l.level) >= floor_min_rr * risk_dist], reverse=True) if risk_dist > 0 else []
-        raw_tp = valid_targets[0] if valid_targets else min([l.level for l in lows if l.level < entry], default=0.0)
-        reward_dist = entry - raw_tp
-
-    if not ok or risk_dist <= 0 or reward_dist <= 0:
-        return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: FVG Active -> Waiting M5 50% Retest"}
-
-    raw_rr = reward_dist / risk_dist
-    if raw_rr < floor_min_rr:
-        return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (R:R {raw_rr:.2f} < 2.00)"}
-
-    selected_tier_rr = min(max_tier_rr, max(2, int(math.floor(raw_rr + 1e-9))))
-    rr = float(selected_tier_rr)
-    tp = (entry + rr * risk_dist) if direction == "BUY" else (entry - rr * risk_dist)
-
+    rr_tier, take_profit = _select_discrete_rr(
+        direction, entry, sl_distance, min_rr, liq
+    )
     return {
-        "signal": {"direction": direction, "entry": entry, "sl": sl, "tp": tp, "rr": rr, "sweep_time": sweep["time"]},
-        "h4": reg_h4,
-        "h1": reg_h1,
-        "stage": f"QUALIFIED {direction} SETUP (1:{selected_tier_rr} R:R)",
+        "signal": {
+            "direction": direction,
+            "entry": entry,
+            "sl": stop_loss,
+            "tp": take_profit,
+            "rr": rr_tier,
+            "setup_model": setup_model,
+            "sweep_time": str(sweep_ts),
+        },
+        "stage": f"{setup_model} Ready ({anchor_src} {sl_pips}p SL | 1:{int(rr_tier)})",
+        "h4": h4_state,
+        "h1": h1_state,
     }
-
