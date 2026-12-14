@@ -63,8 +63,6 @@ def find_swings(df: pd.DataFrame, lookback: int = 5):
             lows.append(LiquidityPool(df["low"].iloc[i], "SWING_LOW", df.index[i]))
     return highs, lows
 
-
-
 def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, min_rr: float = 2.0) -> dict:
     max_tier_rr = max(2, min(5, int(math.floor(float(min_rr or 2.0) + 1e-9))))
     floor_min_rr = 2.0
@@ -127,24 +125,26 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
     if not fvg:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
 
-
-
     recent_m5 = m5.tail(3)
     entry = fvg.midpoint
     buffer = 0.25 * mss["atr"]
+    dealing_cutoff = m15_ind.index[-60] if len(m15_ind) >= 60 else m15_ind.index[0]
+    active_highs = [h for h in highs if h.timestamp >= dealing_cutoff] or highs[-3:]
+    active_lows = [l for l in lows if l.timestamp >= dealing_cutoff] or lows[-3:]
+
     if direction == "BUY":
         ok = any((r["low"] <= fvg.top and r["close"] >= fvg.bottom and r["close"] > r["open"]) for _, r in recent_m5.iterrows())
         sl = sweep["sweep_extreme"] - buffer
         risk_dist = entry - sl
-        valid_targets = sorted([h.level for h in highs if (h.level - entry) >= floor_min_rr * risk_dist]) if risk_dist > 0 else []
-        raw_tp = valid_targets[-1] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
+        valid_targets = sorted([h.level for h in active_highs if (h.level - entry) >= floor_min_rr * risk_dist]) if risk_dist > 0 else []
+        raw_tp = valid_targets[-1] if valid_targets else max([h.level for h in active_highs if h.level > entry], default=0.0)
         reward_dist = raw_tp - entry
     else:
         ok = any((r["high"] >= fvg.bottom and r["close"] <= fvg.top and r["close"] < r["open"]) for _, r in recent_m5.iterrows())
         sl = sweep["sweep_extreme"] + buffer
         risk_dist = sl - entry
-        valid_targets = sorted([l.level for l in lows if (entry - l.level) >= floor_min_rr * risk_dist], reverse=True) if risk_dist > 0 else []
-        raw_tp = valid_targets[-1] if valid_targets else min([l.level for l in lows if l.level < entry], default=0.0)
+        valid_targets = sorted([l.level for l in active_lows if (entry - l.level) >= floor_min_rr * risk_dist], reverse=True) if risk_dist > 0 else []
+        raw_tp = valid_targets[-1] if valid_targets else min([l.level for l in active_lows if l.level < entry], default=0.0)
         reward_dist = entry - raw_tp
 
     if not ok or risk_dist <= 0 or reward_dist <= 0:
@@ -282,6 +282,4 @@ def run_mobile_backtest(
         df_out = pd.DataFrame(trades).sort_values("entry_time").reset_index(drop=True)
         return df_out, balance
     return pd.DataFrame(trades), balance
-
-
 
