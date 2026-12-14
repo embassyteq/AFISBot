@@ -111,7 +111,7 @@ class AFISCloudSync:
         if not self.client:
             return pd.DataFrame()
         try:
-            query = self.client.table("afis_trades").select("*")
+            query = self.client.table("afis_trades").select("*").neq("username", "__AI_SCAN_MEMORY__")
             if username:
                 query = query.eq("username", username)
             res = query.order("id", desc=True).limit(limit).execute()
@@ -120,4 +120,3 @@ class AFISCloudSync:
         except Exception as e:
             self.last_error = str(e)
             return pd.DataFrame()
-
