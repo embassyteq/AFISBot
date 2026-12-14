@@ -63,7 +63,6 @@ def find_swings(df: pd.DataFrame, lookback: int = 5):
             lows.append(LiquidityPool(df["low"].iloc[i], "SWING_LOW", df.index[i]))
     return highs, lows
 
-
 def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, min_rr: float = 2.0) -> dict:
     max_tier_rr = max(2, min(5, int(math.floor(float(min_rr or 2.0) + 1e-9))))
     floor_min_rr = 2.0
@@ -126,7 +125,6 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
     if not fvg:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
 
-
     recent_m5 = m5.tail(3)
     entry = fvg.midpoint
     buffer = 0.25 * mss["atr"]
@@ -174,6 +172,8 @@ def run_mobile_backtest(
     max_daily_trades: int = 5,
     max_open_trades: int = 5,
     daily_loss_limit_pct: float = 100.0,
+    symbol: str = "GBPUSD",
+    ai_classifier=None,
 ):
     eff_risk_pct = max(0.0, min(50.0, float(risk_pct or 0.0)))
     cap_daily = max(1, min(5, int(max_daily_trades))) if int(max_daily_trades or 0) > 0 else 5
@@ -184,12 +184,12 @@ def run_mobile_backtest(
     trades = []
     open_trades = []
     taken_sweeps = set()
+    local_losses: dict = {}
 
     current_day = None
     day_start_bal = start_bal
     daily_trades_taken = 0
     daily_locked = False
-
 
     for i in range(210, len(m15), 2):
         ts = m15.index[i]
@@ -228,6 +228,12 @@ def run_mobile_backtest(
                 else:
                     pnl = -tr["risk_amt"]
                     res_lbl = "SL"
+                b_key = f"{symbol}|{tr['direction']}|1:{int(tr['rr'])}"
+                st = local_losses.setdefault(b_key, {"w": 0, "l": 0})
+                if res_lbl == "TP":
+                    st["w"] += 1
+                elif res_lbl == "SL":
+                    st["l"] += 1
                 balance += pnl
                 tr["exit_time"] = ts
                 tr["result"] = res_lbl
@@ -251,18 +257,31 @@ def run_mobile_backtest(
         ):
             continue
 
-        res = evaluate_alms_setup(
-            m5.loc[:ts].tail(60),
-            m15.iloc[: i + 1].tail(220),
-            h1.loc[:ts].tail(220),
-            h4.loc[:ts].tail(220),
-            min_rr,
-        )
+        m15_win = m15.iloc[: i + 1].tail(220)
+        h1_win = h1.loc[:ts].tail(220)
+        h4_win = h4.loc[:ts].tail(220)
+        res = evaluate_alms_setup(m5.loc[:ts].tail(60), m15_win, h1_win, h4_win, min_rr)
         if res["signal"]:
             sig = res["signal"]
             sweep_key = (sig.get("sweep_time"), sig["direction"])
             if sweep_key in taken_sweeps:
                 continue
+
+            b_key = f"{symbol}|{sig['direction']}|1:{int(sig['rr'])}"
+            st_hist = local_losses.get(b_key, {"w": 0, "l": 0})
+            tot_b = st_hist["w"] + st_hist["l"]
+            if tot_b >= 2 and (st_hist["l"] / tot_b) >= 0.65:
+                continue
+
+            if ai_classifier is not None:
+                bar_dt = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else None
+                sc = ai_classifier.score_setup(m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt)
+                ok_ai, _ = ai_classifier.evaluate_trade_filter(
+                    symbol, sig["direction"], sig["rr"], sc["ai_win_prob"], bar_time=bar_dt
+                )
+                if not ok_ai:
+                    continue
+
             taken_sweeps.add(sweep_key)
             daily_trades_taken += 1
             open_trades.append({
@@ -281,5 +300,4 @@ def run_mobile_backtest(
         df_out = pd.DataFrame(trades).sort_values("entry_time").reset_index(drop=True)
         return df_out, balance
     return pd.DataFrame(trades), balance
-
 
