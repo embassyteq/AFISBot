@@ -12,6 +12,8 @@
 
 <input type="text" class="search-box" id="userSearchInput" placeholder="🔍 Search by username..." oninput="filterUsers()" autocomplete="off" />
 
+<hr class="divider" />
+
 <div class="user-grid-head">
   <span>Status:</span>
   <span>User:</span>
@@ -56,6 +58,7 @@
       <input type="password" name="admin_pin" id="mAdminPin" inputmode="numeric" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" required autocomplete="off" />
 
       <button type="submit" class="btn-primary" id="mSubmitBtn">⏸ Pause License</button>
+
     </form>
   </div>
 </div>
@@ -89,3 +92,4 @@ function openUserModal(btn) {
 }
 </script>
 {% endblock %}
+
