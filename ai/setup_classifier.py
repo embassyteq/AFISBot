@@ -14,10 +14,10 @@ AI_MEMORY_USER = "__AI_SCAN_MEMORY__"
 class AFISShadowClassifier:
     """
     Self-Learning AI Setup Evaluator (Random Forest + Gradient Boosting + Logistic Regression).
-    Persists scanner & live trade lessons in Supabase (afis_trades) so learned clusters
-    survive Railway restarts and immediately protect live cTrader accounts.
+    Accumulates deduplicated scanner & live trade lessons in Supabase (afis_trades) so
+    past losses are never forgotten across consecutive scans or Railway restarts.
     """
-    _SHARED_SCAN_MEMORY: list[dict] = []
+    _SHARED_SCAN_MEMORY: dict[str, dict] = {}
 
     def __init__(self):
         self.models = {
@@ -72,6 +72,14 @@ class AFISShadowClassifier:
         if 7 <= hour_utc <= 11:
             return "LONDON", 0.8
         return "OFF_PEAK", 0.4
+
+    @staticmethod
+    def _record_key(r: dict) -> str:
+        sym = str(r.get("symbol") or "").upper().strip()
+        side = str(r.get("direction") or "").upper().strip()
+        ts = str(r.get("created_at") or r.get("entry_time") or "")[:16]
+        sl_v = round(float(r.get("stop_loss") or r.get("sl") or 0.0), 2)
+        return f"{sym}|{side}|{ts}|{sl_v}"
 
     def _fit_from_records(self, rows: list[dict]) -> None:
         bucket_stats: dict = {}
@@ -149,10 +157,7 @@ class AFISShadowClassifier:
         if df_trades is None or df_trades.empty:
             return
         sym_up = symbol.upper().strip()
-        AFISShadowClassifier._SHARED_SCAN_MEMORY = [
-            r for r in AFISShadowClassifier._SHARED_SCAN_MEMORY if r.get("symbol") != sym_up
-        ]
-        db_rows = []
+        new_db_rows = []
         for _, row in df_trades.iterrows():
             pnl_v = float(row.get("pnl", 0.0))
             res_u = str(row.get("result", "")).upper()
@@ -161,57 +166,56 @@ class AFISShadowClassifier:
                 continue
             et_str = str(row.get("entry_time") or datetime.now(timezone.utc).isoformat())
             rr_v = float(row.get("rr", 2.0))
+            sl_v = float(row.get("sl", 0.0))
             rec = {
-                "symbol": sym_up,
-                "direction": str(row.get("direction", "")),
-                "rr": rr_v,
-                "result": st_db,
-                "pnl": round(pnl_v, 2),
-                "entry_time": et_str,
-            }
-            AFISShadowClassifier._SHARED_SCAN_MEMORY.append(rec)
-            db_rows.append({
                 "created_at": et_str,
                 "username": AI_MEMORY_USER,
                 "symbol": sym_up,
-                "direction": rec["direction"],
+                "direction": str(row.get("direction", "")),
                 "entry_price": float(row.get("entry", 0.0)),
-                "stop_loss": float(row.get("sl", 0.0)),
+                "stop_loss": sl_v,
                 "take_profit": float(row.get("tp", 0.0)),
                 "rr_ratio": rr_v,
                 "status": st_db,
                 "pnl": round(pnl_v, 2),
-            })
+            }
+            rk = self._record_key(rec)
+            if rk not in AFISShadowClassifier._SHARED_SCAN_MEMORY:
+                new_db_rows.append(rec)
+            AFISShadowClassifier._SHARED_SCAN_MEMORY[rk] = rec
 
-        self._fit_from_records(list(AFISShadowClassifier._SHARED_SCAN_MEMORY))
-        if cloud and getattr(cloud, "client", None) and db_rows:
+        self._fit_from_records(list(AFISShadowClassifier._SHARED_SCAN_MEMORY.values()))
+        if cloud and getattr(cloud, "client", None) and new_db_rows:
             try:
-                cloud.client.table("afis_trades").delete().eq("username", AI_MEMORY_USER).eq("symbol", sym_up).execute()
-                cloud.client.table("afis_trades").insert(db_rows[-60:]).execute()
+                cloud.client.table("afis_trades").insert(new_db_rows).execute()
             except Exception as e:
                 logging.warning("AI Supabase memory sync warning: %s", e)
 
     def train_from_history(self, cloud, force: bool = False) -> None:
-        combined: list[dict] = list(AFISShadowClassifier._SHARED_SCAN_MEMORY)
+        merged: dict[str, dict] = dict(AFISShadowClassifier._SHARED_SCAN_MEMORY)
         if cloud and getattr(cloud, "client", None):
             now_ts = datetime.now(timezone.utc).timestamp()
-            if force or (now_ts - self.last_train_ts) >= 600:
+            if force or not merged or (now_ts - self.last_train_ts) >= 600:
                 self.last_train_ts = now_ts
                 try:
                     res = (
                         cloud.client.table("afis_trades")
-                        .select("created_at,symbol,direction,entry_price,stop_loss,take_profit,rr_ratio,status,pnl")
+                        .select("created_at,username,symbol,direction,entry_price,stop_loss,take_profit,rr_ratio,status,pnl")
                         .neq("status", "OPEN")
                         .order("id", desc=True)
                         .limit(500)
                         .execute()
                     )
-                    combined.extend(res.data or [])
+                    for r in res.data or []:
+                        rk = self._record_key(r)
+                        merged[rk] = r
+                        if r.get("username") == AI_MEMORY_USER:
+                            AFISShadowClassifier._SHARED_SCAN_MEMORY[rk] = r
                 except Exception as e:
                     logging.warning("AI history training warning: %s", e)
 
-        if combined:
-            self._fit_from_records(combined)
+        if merged:
+            self._fit_from_records(list(merged.values()))
 
     def extract_features(
         self,
