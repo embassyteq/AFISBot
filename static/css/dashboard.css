@@ -77,12 +77,12 @@ input:focus, select:focus {
 .bt-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 15px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
 .bt-table th, .bt-table td {
-  padding: 10px;
+  padding: 8px 10px;
   text-align: left;
   border-bottom: 1px solid var(--border);
 }
