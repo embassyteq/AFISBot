@@ -5,7 +5,6 @@ from core.alms_engine import compute_indicators, classify_regime, find_swings, F
 GBPUSD_MIN_SL = 0.0008  # 8 pips minimum SL
 GBPUSD_MAX_SL = 0.0028  # 28 pips maximum SL
 
-
 def evaluate_gbpusd_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -78,14 +77,20 @@ def evaluate_gbpusd_setup(
     if not fvg:
         return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: MSS Confirmed -> Waiting FVG"}
 
-    recent_m5 = m5.tail(5)
+    recent_m5 = m5.tail(3)
+    latest_close = float(recent_m5["close"].iloc[-1])
     entry = fvg.midpoint
     buffer = 0.15 * mss["atr"]
 
     if direction == "BUY":
-        ok = any((r["low"] <= fvg.top and r["close"] >= fvg.bottom and r["close"] > r["open"]) for _, r in recent_m5.iterrows())
+        touched_mid = any(
+            (r["low"] <= fvg.midpoint and r["close"] >= fvg.bottom and r["close"] > r["open"])
+            for _, r in recent_m5.iterrows()
+        )
         sl = sweep["sweep_extreme"] - buffer
         risk_dist = entry - sl
+        fresh_zone = latest_close <= (fvg.top + 0.5 * risk_dist)
+        ok = touched_mid and fresh_zone
         if risk_dist > GBPUSD_MAX_SL:
             return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > 28 pips cap)"}
         if 0 < risk_dist < GBPUSD_MIN_SL:
@@ -95,9 +100,14 @@ def evaluate_gbpusd_setup(
         raw_tp = valid_targets[0] if valid_targets else max([h.level for h in highs if h.level > entry], default=0.0)
         reward_dist = raw_tp - entry
     else:
-        ok = any((r["high"] >= fvg.bottom and r["close"] <= fvg.top and r["close"] < r["open"]) for _, r in recent_m5.iterrows())
+        touched_mid = any(
+            (r["high"] >= fvg.midpoint and r["close"] <= fvg.top and r["close"] < r["open"])
+            for _, r in recent_m5.iterrows()
+        )
         sl = sweep["sweep_extreme"] + buffer
         risk_dist = sl - entry
+        fresh_zone = latest_close >= (fvg.bottom - 0.5 * risk_dist)
+        ok = touched_mid and fresh_zone
         if risk_dist > GBPUSD_MAX_SL:
             return {"signal": None, "h4": reg_h4, "h1": reg_h1, "stage": f"{side}: Rejected (SL > 28 pips cap)"}
         if 0 < risk_dist < GBPUSD_MIN_SL:
