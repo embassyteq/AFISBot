@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import threading
 import time
@@ -22,6 +23,7 @@ from utils.telegram_alert import send_telegram_signal
 RENEW_WINDOW_SECONDS = 5 * 86400
 MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
+
 
 class MultiUserCTraderRunner:
     """
@@ -67,6 +69,7 @@ class MultiUserCTraderRunner:
             ).execute()
         except Exception as e:
             logging.warning("Telemetry update warning [%s]: %s", username, e)
+
 
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
@@ -151,6 +154,7 @@ class MultiUserCTraderRunner:
         )
         return True
 
+
     def _ensure_user_executor(
         self,
         cloud: AFISCloudSync,
@@ -233,6 +237,7 @@ class MultiUserCTraderRunner:
                 upd["ctrader_refresh_token"] = ""
             self._update_telemetry(cloud, uname, upd)
             return None
+
 
         resolved_key = str(val.get("resolved_ctid") or raw_acc_key)
         with self._pool_lock:
@@ -334,6 +339,7 @@ class MultiUserCTraderRunner:
                 "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
             )
 
+
     def _process_single_user(
         self,
         cloud: AFISCloudSync,
@@ -341,6 +347,7 @@ class MultiUserCTraderRunner:
         u: dict,
         weekend: bool,
         admin_chat: str,
+        shared_signals: dict,
     ) -> Tuple[set, dict]:
         uname = u["username"]
         lock = self._get_user_lock(uname)
@@ -429,6 +436,8 @@ class MultiUserCTraderRunner:
                 user_cfg["daily_loss_limit_pct"]
             )
             min_rr_val = float(user_cfg["min_rr"]) or 2.0
+            max_tier_rr = max(2, min(5, int(math.floor(min_rr_val + 1e-9))))
+
 
             ex.refresh_account_and_positions()
             time.sleep(1.0)
@@ -449,21 +458,44 @@ class MultiUserCTraderRunner:
                 h4 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.H4, 250)
                 if m5 is not None and not m5.empty:
                     latest_prices[symbol] = float(m5["close"].iloc[-1])
-                if any(df is None or len(df) < 210 for df in (m5, m15, h1, h4)):
-                    pair_notes.append(f"{symbol}: Syncing broker candles")
-                    continue
 
-                ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=min_rr_val)
-                sig = ev.get("signal")
+                sig = None
+                ai_prob = 0.0
+                stage_txt = "Syncing broker candles"
+                if all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4)):
+                    ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=min_rr_val)
+                    sig = ev.get("signal")
+                    stage_txt = ev.get("stage", "Scanning")
+                    if sig:
+                        ai_prob = float(
+                            ai_shadow.score_setup(m15, h1, h4, sig["rr"]).get(
+                                "ai_win_prob", 0.0
+                            )
+                        )
+
+                if not sig and symbol in shared_signals:
+                    sh = shared_signals[symbol]
+                    capped_rr = float(min(max_tier_rr, max(2, int(round(sh["rr"])))))
+                    risk_d = abs(float(sh["entry"]) - float(sh["sl"]))
+                    if risk_d > 0:
+                        capped_tp = (
+                            (float(sh["entry"]) + capped_rr * risk_d)
+                            if sh["direction"] == "BUY"
+                            else (float(sh["entry"]) - capped_rr * risk_d)
+                        )
+                        sig = {
+                            "direction": sh["direction"],
+                            "entry": float(sh["entry"]),
+                            "sl": float(sh["sl"]),
+                            "tp": capped_tp,
+                            "rr": capped_rr,
+                        }
+                        ai_prob = float(sh.get("ai_prob", 0.0))
+
                 if not sig:
-                    pair_notes.append(f"{symbol}: {ev.get('stage', 'Scanning')}")
+                    pair_notes.append(f"{symbol}: {stage_txt}")
                     continue
 
-                ai_prob = float(
-                    ai_shadow.score_setup(m15, h1, h4, sig["rr"]).get(
-                        "ai_win_prob", 0.0
-                    )
-                )
                 ai_ok, ai_reason = ai_shadow.evaluate_trade_filter(
                     symbol=symbol,
                     direction=sig["direction"],
@@ -542,6 +574,7 @@ class MultiUserCTraderRunner:
         active_users: List[dict],
         weekend: bool,
         admin_chat: str,
+        shared_signals: Optional[dict] = None,
     ) -> Tuple[set, dict]:
         ai_shadow.train_from_history(cloud)
         active_names = {u["username"] for u in active_users}
@@ -564,6 +597,7 @@ class MultiUserCTraderRunner:
                     u,
                     weekend,
                     admin_chat,
+                    shared_signals or {},
                 ): u["username"]
                 for u in active_users
             }
@@ -579,4 +613,5 @@ class MultiUserCTraderRunner:
                     )
 
         return all_open_tickets, merged_pnl_map
+
 
