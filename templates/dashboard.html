@@ -65,6 +65,7 @@
   <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Edit Broker's Settings</button>
   <p class="muted">Account: <strong>{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong>{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
   <div class="card" style="margin-top: 10px;">
+
     <div class="row-between" style="margin-bottom: 4px;">
       <span class="muted">Cloud Status</span>
       {% if ctrader_status == "CONNECTED" %}
@@ -94,6 +95,19 @@
     {% endif %}
     {% if ctrader_status_msg %}
       <p class="muted" style="font-size: 12px; margin-top: 4px;">{{ ctrader_status_msg }}</p>
+    {% endif %}
+
+    {% if ctrader_status == "CONNECTED" and not profile.ctrader_is_live %}
+      <div class="grid-2" style="margin-top: 10px;">
+        <form method="post" action="/dashboard/demo-test">
+          <input type="hidden" name="symbol" value="GBPUSD" />
+          <button type="submit" class="btn-secondary" onclick="this.textContent='⏳ Testing GBPUSD...';">🧪 GBPUSD Demo</button>
+        </form>
+        <form method="post" action="/dashboard/demo-test">
+          <input type="hidden" name="symbol" value="XAUUSD" />
+          <button type="submit" class="btn-secondary" onclick="this.textContent='⏳ Testing XAUUSD...';">🧪 XAUUSD Demo</button>
+        </form>
+      </div>
     {% endif %}
   </div>
   {% if profile.ctrader_account_id and not profile.ctrader_access_token %}
@@ -300,5 +314,4 @@
 })();
 </script>
 {% endblock %}
-
 
