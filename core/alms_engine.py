@@ -200,21 +200,24 @@ def run_mobile_backtest(
         )
         if res["signal"]:
             sig = res["signal"]
-            sweep_key = (sig.get("sweep_time"), sig["direction"])
+            raw_sweep = str(sig.get("sweep_time") or "")
+            base_sweep = raw_sweep.rsplit("_", 1)[0] if "_" in raw_sweep else raw_sweep
+            sweep_key = (base_sweep, sig["direction"], i // 48)
             if sweep_key in taken_sweeps:
                 continue
 
             b_key = f"{symbol}|{sig['direction']}|1:{int(sig['rr'])}"
             st_hist = local_losses.get(b_key, {"w": 0, "l": 0})
             tot_b = st_hist["w"] + st_hist["l"]
-            if tot_b >= 2 and (st_hist["l"] / tot_b) >= 0.55:
+            if tot_b >= 2 and (st_hist["l"] / tot_b) >= 0.50:
                 continue
 
             if ai_classifier is not None:
                 bar_dt = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else None
                 sc = ai_classifier.score_setup(m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt)
                 ok_ai, _ = ai_classifier.evaluate_trade_filter(
-                    symbol, sig["direction"], sig["rr"], sc["ai_win_prob"], bar_time=bar_dt
+                    symbol, sig["direction"], sig["rr"], sc["ai_win_prob"],
+                    bar_time=bar_dt, sl=sig["sl"], tp=sig["tp"],
                 )
                 if not ok_ai:
                     continue
