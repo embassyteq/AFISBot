@@ -1,5 +1,5 @@
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
 import pandas as pd
@@ -19,6 +19,7 @@ from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
 from ai.setup_classifier import AFISShadowClassifier
 
 router = APIRouter()
+_FEED_CACHE: dict[str, tuple[float, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]] = {}
 
 
 def _dash_redirect(section: str = "", ok: str = "", warn: str = "") -> RedirectResponse:
@@ -428,10 +429,39 @@ async def scan_page_get():
     return _dash_redirect(section="scan")
 
 
+def _load_cached_ohlcv(sym: str, tick: str):
+    now_ts = time.time()
+    cached = _FEED_CACHE.get(sym)
+    if cached and (now_ts - cached[0]) < 900:
+        return cached[1], cached[2], cached[3], cached[4]
+
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    cols = ["open", "high", "low", "close"]
+    ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
+
+    r5 = yf.download(
+        tick, period="59d", interval="5m", auto_adjust=True, progress=False, timeout=15
+    )
+    r1 = yf.download(
+        tick, period="90d", interval="1h", auto_adjust=True, progress=False, timeout=15
+    )
+    if r5 is None or r5.empty or r1 is None or r1.empty:
+        return None, None, None, None
+
+    if isinstance(r5.columns, pd.MultiIndex):
+        r5.columns = r5.columns.get_level_values(0)
+    if isinstance(r1.columns, pd.MultiIndex):
+        r1.columns = r1.columns.get_level_values(0)
+
+    m5 = r5.rename(columns=ren)[cols].dropna()
+    h1 = r1.rename(columns=ren)[cols].dropna()
+    m15 = m5.resample("15min").agg(agg).dropna()
+    h4 = h1.resample("4h").agg(agg).dropna()
+    _FEED_CACHE[sym] = (now_ts, m5, m15, h1, h4)
+    return m5, m15, h1, h4
+
 def _scan_single_pair_sync(
     sym: str,
-    tick: str,
-    digits: int,
     scan_risk: float,
     scan_rr: float,
     scan_daily_cap: int,
@@ -440,17 +470,9 @@ def _scan_single_pair_sync(
     ai_shadow: AFISShadowClassifier,
     user_zi,
 ) -> tuple[dict, dict | None]:
-    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
-    cols = ["open", "high", "low", "close"]
-    ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
-
-    r5 = yf.download(
-        tick, period="59d", interval="5m", auto_adjust=True, progress=False, timeout=20
-    )
-    r1 = yf.download(
-        tick, period="120d", interval="1h", auto_adjust=True, progress=False, timeout=20
-    )
-    if r5 is None or r5.empty or r1 is None or r1.empty:
+    tick, digits = ("GC=F", 2) if sym == "XAUUSD" else ("GBPUSD=X", 5)
+    m5, m15, h1, h4 = _load_cached_ohlcv(sym, tick)
+    if m5 is None or m5.empty:
         return (
             {
                 "sym": sym,
@@ -466,16 +488,6 @@ def _scan_single_pair_sync(
             },
             None,
         )
-
-    if isinstance(r5.columns, pd.MultiIndex):
-        r5.columns = r5.columns.get_level_values(0)
-    if isinstance(r1.columns, pd.MultiIndex):
-        r1.columns = r1.columns.get_level_values(0)
-
-    m5 = r5.rename(columns=ren)[cols].dropna()
-    h1 = r1.rename(columns=ren)[cols].dropna()
-    m15 = m5.resample("15min").agg(agg).dropna()
-    h4 = h1.resample("4h").agg(agg).dropna()
 
     ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr, symbol=sym)
     rr_in = ev["signal"]["rr"] if ev["signal"] else scan_rr
@@ -494,11 +506,7 @@ def _scan_single_pair_sync(
         ai_classifier=ai_shadow,
     )
     net = round(bal - 10000.0, 2)
-    wr = (
-        round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1)
-        if not t_df.empty
-        else 0.0
-    )
+    wr = round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1) if not t_df.empty else 0.0
 
     bt_rows = []
     if not t_df.empty:
@@ -512,7 +520,6 @@ def _scan_single_pair_sync(
             )
         for _, row in df_fmt.iterrows():
             pnl_val = float(row.get("pnl", 0))
-            rr_fmt = f"{float(row.get('rr', 2.0)):g}"
             bt_rows.append(
                 {
                     "entry_time": str(row.get("entry_time", "")),
@@ -520,7 +527,7 @@ def _scan_single_pair_sync(
                     "entry": f"{float(row.get('entry', 0)):.{digits}f}",
                     "sl": f"{float(row.get('sl', 0)):.{digits}f}",
                     "tp": f"{float(row.get('tp', 0)):.{digits}f}",
-                    "rr": rr_fmt,
+                    "rr": f"{float(row.get('rr', 2.0)):g}",
                     "result": str(row.get("result", "")),
                     "pnl": f"{pnl_val:+,.2f}",
                     "is_win": pnl_val > 0,
@@ -556,10 +563,11 @@ def _scan_single_pair_sync(
 
 
 @router.post("/dashboard/scan", response_class=HTMLResponse)
-async def run_scanner(request: Request):
+async def run_scanner(request: Request, symbol: str = Form("GBPUSD")):
     user = get_current_user(request)
     if not user:
         return RedirectResponse(url="/", status_code=303)
+    sym_clean = "XAUUSD" if str(symbol).strip().upper() == "XAUUSD" else "GBPUSD"
     cfg = cloud.get_user_settings(user["username"])
     raw_rr = float(cfg.get("min_rr") or 0)
     raw_risk = float(cfg.get("risk_per_trade_pct") or 0)
@@ -571,34 +579,21 @@ async def run_scanner(request: Request):
 
     user_zi = get_user_timezone()
     ai_shadow = AFISShadowClassifier()
-    await asyncio.to_thread(ai_shadow.train_from_history, cloud, True)
+    await asyncio.to_thread(ai_shadow.train_from_history, cloud, False)
 
-    def _run_both_pairs():
-        specs = [("GBPUSD", "GBPUSD=X", 5), ("XAUUSD", "GC=F", 2)]
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futs = [
-                pool.submit(
-                    _scan_single_pair_sync,
-                    sym,
-                    tick,
-                    d,
-                    scan_risk,
-                    scan_rr,
-                    scan_daily_cap,
-                    scan_open_cap,
-                    scan_daily_loss,
-                    ai_shadow,
-                    user_zi,
-                )
-                for sym, tick, d in specs
-            ]
-            return [f.result() for f in futs]
-
-    results = await asyncio.to_thread(_run_both_pairs)
-    pairs_out = [r[0] for r in results]
-    qualified = [r[1] for r in results if r[1] is not None]
-
-    best = max(qualified, key=lambda x: float(x["rr"])) if qualified else None
+    pair_card, qual = await asyncio.to_thread(
+        _scan_single_pair_sync,
+        sym_clean,
+        scan_risk,
+        scan_rr,
+        scan_daily_cap,
+        scan_open_cap,
+        scan_daily_loss,
+        ai_shadow,
+        user_zi,
+    )
     return await dashboard_page(
-        request, section="scan", scan_data={"best": best, "pairs": pairs_out}
+        request,
+        section="scan",
+        scan_data={"scanned_sym": sym_clean, "best": qual, "pairs": [pair_card]},
     )
