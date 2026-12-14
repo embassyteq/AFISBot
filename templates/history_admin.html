@@ -47,6 +47,8 @@
 
 <button type="button" class="btn-primary" style="margin-top: 20px;" onclick="openBurnModal()">🔥 Burn Histories</button>
 
+<hr class="divider" />
+
 <div class="modal-backdrop" id="histInfoModal">
   <div class="modal-box">
     <div class="row-between" style="margin-bottom: 14px;">
@@ -61,6 +63,7 @@
     <p style="font-size: 13.5px; margin-bottom: 12px; word-break: break-word;"><strong>Details:</strong> <span id="hDetails"></span></p>
 
     <form method="post" action="/admin/action">
+
       <input type="hidden" name="action_type" value="delete_history_one" />
       <input type="hidden" name="payload_json" id="hPayloadJson" />
 
