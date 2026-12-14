@@ -43,6 +43,49 @@
 
 <hr class="divider" />
 
+<div id="sec-activity">
+  <h2 class="sec-title">📌 Active Trades &amp; Execution Notice</h2>
+  <div class="card">
+    <div class="muted" style="font-size: 12px; margin-bottom: 4px;">Bot Execution / Skip Status</div>
+    <p style="font-size: 13px; line-height: 1.45;">{{ exec_notice }}</p>
+  </div>
+
+  {% if open_trades %}
+  <div class="table-scroll">
+    <table class="bt-table">
+      <thead>
+        <tr>
+          <th>Pair</th>
+          <th>Side</th>
+          <th>Lots</th>
+          <th>Entry</th>
+          <th>SL</th>
+          <th>TP</th>
+          <th>R:R</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ot in open_trades %}
+        <tr>
+          <td><strong>{{ ot.symbol }}</strong></td>
+          <td>{{ ot.direction }}</td>
+          <td>{{ ot.lots }}</td>
+          <td>{{ ot.entry_price }}</td>
+          <td>{{ ot.stop_loss }}</td>
+          <td>{{ ot.take_profit }}</td>
+          <td>{{ ot.rr_display }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted" style="font-size: 12.5px; margin-top: 6px;">No open trades currently active on your account.</p>
+  {% endif %}
+</div>
+
+<hr class="divider" />
+
 <div id="sec-risk">
   <h2 class="sec-title">⚙️ Risk &amp; Execution Settings</h2>
   {% if flash_section == "risk" %}
@@ -65,7 +108,6 @@
   <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Edit Broker's Settings</button>
   <p class="muted">Account: <strong>{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong>{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
   <div class="card" style="margin-top: 10px;">
-
     <div class="row-between" style="margin-bottom: 4px;">
       <span class="muted">Cloud Status</span>
       {% if ctrader_status == "CONNECTED" %}
@@ -114,7 +156,6 @@
   <p>Last credentials were rejected. Re-enter valid keys.</p>
   {% endif %}
 </div>
-
 
 <hr class="divider" />
 
