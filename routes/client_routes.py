@@ -71,6 +71,7 @@ def _get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
     return rec, False, "Active", ""
 
 
+
 def _extract_trade_date(row: dict, user_zi) -> str:
     candidate_keys = [
         "created_at",
@@ -143,6 +144,7 @@ async def dashboard_page(
     profile, is_exp, lic_status, exp_warn = _get_profile_and_status(user)
     if is_exp:
         return RedirectResponse(url="/expired", status_code=303)
+
 
 
     is_own = bool(user.get("is_owner", False))
@@ -223,6 +225,7 @@ async def dashboard_page(
     return templates.TemplateResponse("dashboard.html", ctx)
 
 
+
 @router.get("/expired", response_class=HTMLResponse)
 async def expired_page(request: Request):
     user = get_current_user(request)
@@ -294,6 +297,7 @@ async def save_risk(
             new_cfg["bot_running"], new_cfg["risk_per_trade_pct"]
         )
     return _dash_redirect(section="risk", ok="Risk settings updated")
+
 
 
 @router.post("/dashboard/broker")
@@ -371,11 +375,15 @@ async def run_scanner(request: Request):
     raw_risk = float(cfg.get("risk_per_trade_pct") or 0)
     scan_rr = max(2.0, min(5.0, float(int(raw_rr)))) if raw_rr >= 2.0 else 2.0
     scan_risk = raw_risk if raw_risk > 0 else 1.0
+    scan_daily_cap = int(cfg.get("max_daily_trades") or 5)
+    scan_open_cap = int(cfg.get("max_open_trades") or 5)
+    scan_daily_loss = float(cfg.get("daily_loss_limit_pct") or 100.0)
 
     user_zi = get_user_timezone()
     ai_shadow = AFISShadowClassifier()
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
     pairs_out, qualified = [], []
+
 
 
     for sym, (tick, d) in {
@@ -402,7 +410,17 @@ async def run_scanner(request: Request):
         ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr)
         rr_in = ev["signal"]["rr"] if ev["signal"] else scan_rr
         ai_p = ai_shadow.score_setup(m15, h1, h4, rr_in)["ai_win_prob"]
-        t_df, bal = run_mobile_backtest(m5, m15, h1, h4, scan_risk, scan_rr)
+        t_df, bal = run_mobile_backtest(
+            m5,
+            m15,
+            h1,
+            h4,
+            scan_risk,
+            scan_rr,
+            max_daily_trades=scan_daily_cap,
+            max_open_trades=scan_open_cap,
+            daily_loss_limit_pct=scan_daily_loss,
+        )
         net = round(bal - 10000.0, 2)
         wr = (
             round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1)
@@ -472,5 +490,6 @@ async def run_scanner(request: Request):
     return await dashboard_page(
         request, section="scan", scan_data={"best": best, "pairs": pairs_out}
     )
+
 
 
