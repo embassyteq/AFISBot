@@ -2,13 +2,11 @@ import pandas as pd
 import numpy as np
 from dataclasses import dataclass
 
-
 @dataclass
 class LiquidityPool:
     level: float
     pool_type: str
     timestamp: pd.Timestamp
-
 
 @dataclass
 class FVGZone:
@@ -17,7 +15,6 @@ class FVGZone:
     bottom: float
     midpoint: float
     created_at: pd.Timestamp
-
 
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data = df.copy()
@@ -40,7 +37,6 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data["ema_50_slope"] = (data["ema_50"] - data["ema_50"].shift(5)) / data["atr_14"]
     return data
 
-
 def classify_regime(df: pd.DataFrame) -> str:
     if len(df) < 205:
         return "INSUFFICIENT_DATA"
@@ -57,7 +53,6 @@ def classify_regime(df: pd.DataFrame) -> str:
         return "BEARISH"
     return "RANGING"
 
-
 def find_swings(df: pd.DataFrame, lookback: int = 4):
     highs, lows = [], []
     for i in range(lookback, len(df) - lookback):
@@ -66,7 +61,6 @@ def find_swings(df: pd.DataFrame, lookback: int = 4):
         if df["low"].iloc[i] == df["low"].iloc[i - lookback : i + lookback + 1].min():
             lows.append(LiquidityPool(df["low"].iloc[i], "SWING_LOW", df.index[i]))
     return highs, lows
-
 
 def evaluate_alms_setup(
     m5: pd.DataFrame,
@@ -117,7 +111,6 @@ def run_mobile_backtest(
     daily_trades_taken = 0
     daily_locked = False
 
-    # Step by 6 M15 bars (90 mins) so 59-day backtests finish in ~1.5s without timing out
     for i in range(210, len(m15), 6):
         ts = m15.index[i]
         bar = m15.iloc[i]
@@ -133,21 +126,37 @@ def run_mobile_backtest(
         for tr in open_trades:
             risk_d = tr["risk_dist"]
             if tr["direction"] == "BUY":
-                if not tr["be_moved"] and bar["high"] >= tr["entry"] + (1.5 * risk_d):
-                    tr["sl"] = tr["entry"]
+                # Stage 2 (+1.0R): Move SL to Breakeven (+0.05R spread buffer)
+                if not tr["be_moved"] and bar["high"] >= tr["entry"] + (1.0 * risk_d):
+                    tr["sl"] = tr["entry"] + (0.05 * risk_d)
                     tr["be_moved"] = True
+                # Stage 3 (+1.5R+): Initiative trail 1.0R behind swing high
+                if bar["high"] >= tr["entry"] + (1.5 * risk_d):
+                    trail_sl = bar["high"] - (1.0 * risk_d)
+                    if trail_sl > tr["sl"]:
+                        tr["sl"] = trail_sl
+                        tr["trailed"] = True
                 hit_sl = bar["low"] <= tr["sl"]
                 hit_tp = bar["high"] >= tr["tp"]
             else:
-                if not tr["be_moved"] and bar["low"] <= tr["entry"] - (1.5 * risk_d):
-                    tr["sl"] = tr["entry"]
+                if not tr["be_moved"] and bar["low"] <= tr["entry"] - (1.0 * risk_d):
+                    tr["sl"] = tr["entry"] - (0.05 * risk_d)
                     tr["be_moved"] = True
+                if bar["low"] <= tr["entry"] - (1.5 * risk_d):
+                    trail_sl = bar["low"] + (1.0 * risk_d)
+                    if trail_sl < tr["sl"]:
+                        tr["sl"] = trail_sl
+                        tr["trailed"] = True
                 hit_sl = bar["high"] >= tr["sl"]
                 hit_tp = bar["low"] <= tr["tp"]
 
             if hit_sl or hit_tp:
                 if hit_tp:
                     pnl = tr["risk_amt"] * tr["rr"]
+                    res_lbl = "TP"
+                elif tr.get("trailed"):
+                    locked_r = abs(tr["sl"] - tr["entry"]) / risk_d
+                    pnl = tr["risk_amt"] * locked_r
                     res_lbl = "TP"
                 elif tr["be_moved"]:
                     pnl = 0.0
@@ -222,6 +231,7 @@ def run_mobile_backtest(
                 "rr": sig["rr"],
                 "risk_dist": abs(sig["entry"] - sig["sl"]),
                 "be_moved": False,
+                "trailed": False,
                 "risk_amt": balance * (eff_risk_pct / 100.0),
             })
 
