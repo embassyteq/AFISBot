@@ -44,13 +44,13 @@ def classify_regime(df: pd.DataFrame) -> str:
     data = compute_indicators(df)
     latest = data.iloc[-1]
     atr_mean = data["atr_14"].tail(50).mean()
-    if latest["atr_14"] > atr_mean * 2.5 or latest["atr_14"] < atr_mean * 0.4:
+    if latest["atr_14"] > atr_mean * 3.0 or latest["atr_14"] < atr_mean * 0.35:
         return "UNSUITABLE"
-    if latest["adx_14"] < 20 or latest["ema_sep_atr"] < 0.5:
+    if latest["adx_14"] < 18 or latest["ema_sep_atr"] < 0.45:
         return "RANGING"
-    if latest["close"] > latest["ema_50"] > latest["ema_200"] and latest["ema_50_slope"] > 0.15:
+    if latest["close"] > latest["ema_50"] > latest["ema_200"] and latest["ema_50_slope"] > 0.12:
         return "BULLISH"
-    if latest["close"] < latest["ema_50"] < latest["ema_200"] and latest["ema_50_slope"] < -0.15:
+    if latest["close"] < latest["ema_50"] < latest["ema_200"] and latest["ema_50_slope"] < -0.12:
         return "BEARISH"
     return "RANGING"
 
@@ -104,7 +104,7 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
             continue
         rng = row["high"] - row["low"]
         body = abs(row["close"] - row["open"])
-        if rng > 0 and body >= 1.2 * row["atr_14"] and (body / rng) >= 0.65:
+        if rng > 0 and body >= 1.1 * row["atr_14"] and (body / rng) >= 0.58:
             if (side == "BULLISH" and row["close"] > opposing_level) or (side == "BEARISH" and row["close"] < opposing_level):
                 mss = {"time": idx, "atr": row["atr_14"]}
                 break
@@ -116,10 +116,10 @@ def evaluate_alms_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h
         c1, c3 = m15_ind.iloc[i], m15_ind.iloc[i + 2]
         if m15_ind.index[i + 2] < mss["time"]:
             continue
-        if side == "BULLISH" and c3["low"] > c1["high"] and (c3["low"] - c1["high"]) >= 0.30 * c3["atr_14"]:
+        if side == "BULLISH" and c3["low"] > c1["high"] and (c3["low"] - c1["high"]) >= 0.25 * c3["atr_14"]:
             fvg = FVGZone("BULLISH", c3["low"], c1["high"], (c3["low"] + c1["high"]) / 2, m15_ind.index[i + 2])
             break
-        if side == "BEARISH" and c3["high"] < c1["low"] and (c1["low"] - c3["high"]) >= 0.30 * c3["atr_14"]:
+        if side == "BEARISH" and c3["high"] < c1["low"] and (c1["low"] - c3["high"]) >= 0.25 * c3["atr_14"]:
             fvg = FVGZone("BEARISH", c1["low"], c3["high"], (c1["low"] + c3["high"]) / 2, m15_ind.index[i + 2])
             break
     if not fvg:
