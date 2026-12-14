@@ -11,6 +11,7 @@ from data.cloud_sync import AFISCloudSync
 HEARTBEAT_TTL_SECONDS = 45
 PAGE_SIZE = 1000
 
+
 class WorkerShardCoordinator:
     """
     Dynamic consistent-hash shard coordinator backed by Supabase.
@@ -79,6 +80,7 @@ class WorkerShardCoordinator:
             self.shard_index, self.total_shards = 0, 1
 
         return self.shard_index, self.total_shards
+
 
     def owns_username(self, username: str) -> bool:
         if self.total_shards <= 1:
@@ -150,6 +152,7 @@ class WorkerShardCoordinator:
 
         return owned
 
+
     def fetch_paginated_telegram_recipients(
         self, cloud: AFISCloudSync
     ) -> List[dict]:
@@ -161,9 +164,9 @@ class WorkerShardCoordinator:
             return []
 
         recipients: List[dict] = []
+        seen_chats: set = set()
         now_utc = datetime.now(timezone.utc)
         admin_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-        admin_added = False
         offset = 0
 
         while True:
@@ -207,26 +210,26 @@ class WorkerShardCoordinator:
                     row.get("telegram_chat_id")
                     or (admin_chat if is_own else "")
                 ).strip()
-                if cid:
+                if cid and cid not in seen_chats:
+                    seen_chats.add(cid)
                     recipients.append(
                         {
-                            "username": uname,
+                            "username": "AFISBot",
                             "chat_id": cid,
                             "min_rr": float(row.get("min_rr") or 2.0),
                         }
                     )
-                    if cid == admin_chat:
-                        admin_added = True
 
             if len(rows) < PAGE_SIZE:
                 break
             offset += PAGE_SIZE
 
-        if admin_chat and not admin_added:
+        if admin_chat and admin_chat not in seen_chats:
             recipients.append(
-                {"username": "admin", "chat_id": admin_chat, "min_rr": 2.0}
+                {"username": "AFISBot", "chat_id": admin_chat, "min_rr": 2.0}
             )
         return recipients
+
 
 def extract_inline_user_settings(row: dict) -> dict:
     """
@@ -263,4 +266,5 @@ def extract_inline_user_settings(row: dict) -> dict:
             else 0.0
         ),
     }
+
 
