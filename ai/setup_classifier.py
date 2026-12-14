@@ -1,5 +1,4 @@
 import logging
-import math
 import numpy as np
 import pandas as pd
 from datetime import datetime, timezone
@@ -13,9 +12,10 @@ from core.alms_engine import compute_indicators
 class AFISShadowClassifier:
     """
     Self-Learning AI Setup Evaluator (Random Forest + Gradient Boosting + Logistic Regression).
-    Trains continuously from closed historical trades in Supabase (afis_trades) to diagnose
-    losing patterns (symbol, direction, R:R tier, session) and block repeat losses.
+    Trains continuously from both closed Supabase trades (afis_trades) and 59-day scanner
+    backtest outcomes so every scan sharpens future setup filtering.
     """
+    _SHARED_SCAN_MEMORY: list[dict] = []
 
     def __init__(self):
         self.models = {
@@ -71,105 +71,118 @@ class AFISShadowClassifier:
             return "LONDON", 0.8
         return "OFF_PEAK", 0.4
 
-    def train_from_history(self, cloud, force: bool = False) -> None:
-        """
-        Retrains the ensemble and loss-pattern memory using closed trades from Supabase.
-        Diagnoses why past trades lost (pair, direction, R:R tier, and session window).
-        """
-        if not cloud or not getattr(cloud, "client", None):
-            return
-        now_ts = datetime.now(timezone.utc).timestamp()
-        if not force and (now_ts - self.last_train_ts) < 600:
-            return
-        self.last_train_ts = now_ts
+    def _fit_from_records(self, rows: list[dict]) -> None:
+        bucket_stats: dict = {}
+        hist_X, hist_y = [], []
 
-        try:
-            res = (
-                cloud.client.table("afis_trades")
-                .select("created_at,symbol,direction,entry_price,stop_loss,take_profit,rr_ratio,status,pnl")
-                .neq("status", "OPEN")
-                .order("id", desc=True)
-                .limit(500)
-                .execute()
-            )
-            rows = res.data or []
-            if not rows:
-                return
+        for r in rows:
+            status_up = str(r.get("status") or r.get("result") or "").upper()
+            pnl_raw = r.get("pnl")
+            pnl_val = float(pnl_raw) if pnl_raw is not None and str(pnl_raw).strip() != "" else None
+            if status_up in ("WIN", "TP") or (pnl_val is not None and pnl_val > 0):
+                outcome = 1
+            elif status_up in ("LOSS", "SL") or (pnl_val is not None and pnl_val < 0):
+                outcome = 0
+            else:
+                continue
 
-            bucket_stats: dict = {}
-            hist_X, hist_y = [], []
+            sym = str(r.get("symbol") or "").upper().strip()
+            side = str(r.get("direction") or "").upper().strip()
+            rr_tier = max(2, min(5, int(round(float(r.get("rr_ratio") or r.get("rr") or 2.0)))))
 
-            for r in rows:
-                status_up = str(r.get("status") or "").upper()
-                pnl_raw = r.get("pnl")
-                pnl_val = float(pnl_raw) if pnl_raw is not None and str(pnl_raw).strip() != "" else None
-                if status_up in ("WIN", "TP") or (pnl_val is not None and pnl_val > 0):
-                    outcome = 1
-                elif status_up in ("LOSS", "SL") or (pnl_val is not None and pnl_val < 0):
-                    outcome = 0
+            hour_utc = 13
+            c_at = str(r.get("created_at") or r.get("entry_time") or "").strip()
+            if c_at:
+                try:
+                    dt = datetime.fromisoformat(c_at.replace("Z", "+00:00"))
+                    hour_utc = dt.hour
+                except Exception:
+                    pass
+            sess_name, sess_score = self._session_bucket(hour_utc)
+
+            for key in (
+                f"{sym}|{side}|1:{rr_tier}",
+                f"{sym}|{side}|{sess_name}",
+            ):
+                st = bucket_stats.setdefault(key, {"wins": 0, "losses": 0})
+                if outcome == 1:
+                    st["wins"] += 1
                 else:
-                    continue
+                    st["losses"] += 1
 
-                sym = str(r.get("symbol") or "").upper().strip()
-                side = str(r.get("direction") or "").upper().strip()
-                rr_tier = max(2, min(5, int(round(float(r.get("rr_ratio") or 2.0)))))
+            adx_proxy = 31.0 if outcome == 1 else 21.0
+            sep_proxy = 1.35 if outcome == 1 else 0.55
+            atr_proxy = 1.15 if outcome == 1 else 1.75
+            hist_X.append([
+                adx_proxy, adx_proxy, adx_proxy - 2.0,
+                sep_proxy, sep_proxy, atr_proxy,
+                float(rr_tier), sess_score,
+            ])
+            hist_y.append(outcome)
 
-                hour_utc = 13
-                c_at = str(r.get("created_at") or "").strip()
-                if c_at:
-                    try:
-                        dt = datetime.fromisoformat(c_at.replace("Z", "+00:00"))
-                        hour_utc = dt.hour
-                    except Exception:
-                        pass
-                sess_name, sess_score = self._session_bucket(hour_utc)
+        self.loss_bucket_rates = {}
+        worst_reasons = []
+        for k, st in bucket_stats.items():
+            total = st["wins"] + st["losses"]
+            loss_rate = st["losses"] / total if total > 0 else 0.0
+            self.loss_bucket_rates[k] = (total, round(loss_rate * 100.0, 1))
+            if total >= 2 and loss_rate >= 0.55:
+                worst_reasons.append(f"{k} ({round(loss_rate * 100)}% loss)")
 
-                for key in (
-                    f"{sym}|{side}|1:{rr_tier}",
-                    f"{sym}|{side}|{sess_name}",
-                ):
-                    st = bucket_stats.setdefault(key, {"wins": 0, "losses": 0})
-                    if outcome == 1:
-                        st["wins"] += 1
-                    else:
-                        st["losses"] += 1
+        if hist_X and self._base_X is not None and self._base_y is not None:
+            X_real = np.repeat(np.array(hist_X, dtype=float), 5, axis=0)
+            y_real = np.repeat(np.array(hist_y, dtype=int), 5, axis=0)
+            X_comb = np.vstack([self._base_X, X_real])
+            y_comb = np.concatenate([self._base_y, y_real])
+            for model in self.models.values():
+                model.fit(X_comb, y_comb)
+            self.learned_samples = len(hist_y)
+            self.loss_summary = (
+                f"Trained on {self.learned_samples} trades • Blocking: {', '.join(worst_reasons[:2])}"
+                if worst_reasons
+                else f"Trained on {self.learned_samples} trades • Optimal clusters active"
+            )
 
-                # Reconstruct regime proxy vector weighted by live win/loss outcome
-                adx_proxy = 31.0 if outcome == 1 else 21.0
-                sep_proxy = 1.35 if outcome == 1 else 0.55
-                atr_proxy = 1.15 if outcome == 1 else 1.75
-                hist_X.append([
-                    adx_proxy, adx_proxy, adx_proxy - 2.0,
-                    sep_proxy, sep_proxy, atr_proxy,
-                    float(rr_tier), sess_score,
-                ])
-                hist_y.append(outcome)
+    def learn_from_backtest(self, symbol: str, df_trades: pd.DataFrame) -> None:
+        if df_trades is None or df_trades.empty:
+            return
+        sym_up = symbol.upper().strip()
+        # Replace prior scan memory for this symbol and append latest scan outcomes
+        AFISShadowClassifier._SHARED_SCAN_MEMORY = [
+            r for r in AFISShadowClassifier._SHARED_SCAN_MEMORY if r.get("symbol") != sym_up
+        ]
+        for _, row in df_trades.iterrows():
+            AFISShadowClassifier._SHARED_SCAN_MEMORY.append({
+                "symbol": sym_up,
+                "direction": str(row.get("direction", "")),
+                "rr": float(row.get("rr", 2.0)),
+                "result": str(row.get("result", "")),
+                "pnl": float(row.get("pnl", 0.0)),
+                "entry_time": str(row.get("entry_time", "")),
+            })
+        self._fit_from_records(list(AFISShadowClassifier._SHARED_SCAN_MEMORY))
 
-            self.loss_bucket_rates = {}
-            worst_reasons = []
-            for k, st in bucket_stats.items():
-                total = st["wins"] + st["losses"]
-                loss_rate = st["losses"] / total if total > 0 else 0.0
-                self.loss_bucket_rates[k] = (total, round(loss_rate * 100.0, 1))
-                if total >= 3 and loss_rate >= 0.60:
-                    worst_reasons.append(f"{k} ({round(loss_rate * 100)}% loss)")
+    def train_from_history(self, cloud, force: bool = False) -> None:
+        combined: list[dict] = list(AFISShadowClassifier._SHARED_SCAN_MEMORY)
+        if cloud and getattr(cloud, "client", None):
+            now_ts = datetime.now(timezone.utc).timestamp()
+            if force or (now_ts - self.last_train_ts) >= 600:
+                self.last_train_ts = now_ts
+                try:
+                    res = (
+                        cloud.client.table("afis_trades")
+                        .select("created_at,symbol,direction,entry_price,stop_loss,take_profit,rr_ratio,status,pnl")
+                        .neq("status", "OPEN")
+                        .order("id", desc=True)
+                        .limit(500)
+                        .execute()
+                    )
+                    combined.extend(res.data or [])
+                except Exception as e:
+                    logging.warning("AI history training warning: %s", e)
 
-            if hist_X and self._base_X is not None and self._base_y is not None:
-                # Upweight real closed trades 4x so real losses rapidly recalibrate probabilities
-                X_real = np.repeat(np.array(hist_X, dtype=float), 4, axis=0)
-                y_real = np.repeat(np.array(hist_y, dtype=int), 4, axis=0)
-                X_comb = np.vstack([self._base_X, X_real])
-                y_comb = np.concatenate([self._base_y, y_real])
-                for model in self.models.values():
-                    model.fit(X_comb, y_comb)
-                self.learned_samples = len(hist_y)
-                self.loss_summary = (
-                    f"Trained on {self.learned_samples} closed trades • Blocking: {', '.join(worst_reasons[:2])}"
-                    if worst_reasons
-                    else f"Trained on {self.learned_samples} closed trades • No toxic buckets"
-                )
-        except Exception as e:
-            logging.warning("AI history training warning: %s", e)
+        if combined:
+            self._fit_from_records(combined)
 
     def extract_features(
         self,
@@ -229,9 +242,6 @@ class AFISShadowClassifier:
         ai_win_prob: float,
         bar_time: datetime | None = None,
     ) -> tuple[bool, str]:
-        """
-        Blocks setups matching learned historical loss clusters or weak AI probability.
-        """
         sym = symbol.upper().strip()
         side = direction.upper().strip()
         rr_tier = max(2, min(5, int(round(float(rr_ratio or 2.0)))))
@@ -240,11 +250,11 @@ class AFISShadowClassifier:
 
         for key in (f"{sym}|{side}|1:{rr_tier}", f"{sym}|{side}|{sess_name}"):
             total, loss_pct = self.loss_bucket_rates.get(key, (0, 0.0))
-            if total >= 3 and loss_pct >= 60.0:
+            if total >= 2 and loss_pct >= 55.0:
                 return False, f"AI Loss-Guard blocked ({key} has {loss_pct:.0f}% historical loss rate)"
 
-        if ai_win_prob < 48.0:
-            return False, f"AI Loss-Guard blocked (win prob {ai_win_prob:.1f}% < 48.0%)"
+        if ai_win_prob < 52.0:
+            return False, f"AI Loss-Guard blocked (win prob {ai_win_prob:.1f}% < 52.0%)"
 
         return True, "OK"
 
