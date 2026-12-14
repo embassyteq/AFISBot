@@ -68,12 +68,18 @@ def scan_public_market_signals(
     shard: WorkerShardCoordinator,
     ai_shadow: AFISShadowClassifier,
     sent_cache: dict,
-) -> None:
-    if not shard.is_leader:
-        return
-    recipients = shard.fetch_paginated_telegram_recipients(cloud)
-    if not recipients:
-        return
+) -> dict:
+    """
+    Evaluates GBPUSD & XAUUSD market setups, sends public Telegram scanner alerts
+    (as Account: AFISBot), and returns qualified setups so all worker shards
+    can execute them on active cTrader accounts without feed-mismatch misses.
+    """
+    qualified_signals: dict = {}
+    recipients = (
+        shard.fetch_paginated_telegram_recipients(cloud)
+        if shard.is_leader
+        else []
+    )
 
     pairs = {"GBPUSD": "GBPUSD=X", "XAUUSD": "GC=F"}
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
@@ -105,14 +111,25 @@ def scan_public_market_signals(
             if any(len(df) < 50 for df in (m5, m15, h1, h4)):
                 continue
 
-            sig = evaluate_alms_setup(m5, m15, h1, h4, min_rr=5.0).get("signal")
+            ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=5.0)
+            sig = ev.get("signal")
             if not sig:
                 continue
+
             ai_prob = float(
                 ai_shadow.score_setup(m15, h1, h4, sig["rr"]).get(
                     "ai_win_prob", 0.0
                 )
             )
+            qualified_signals[sym] = {
+                **sig,
+                "ai_prob": ai_prob,
+                "stage": ev.get("stage", ""),
+            }
+
+            if not shard.is_leader or not recipients:
+                continue
+
             for rec in recipients:
                 max_user_rr = max(2.0, min(5.0, float(rec.get("min_rr") or 2.0)))
                 capped_rr = min(sig["rr"], max_user_rr)
@@ -144,6 +161,8 @@ def scan_public_market_signals(
                     sent_cache[key] = now_ts
         except Exception as e:
             logging.warning(f"Public scanner warning ({sym}): {e}")
+
+    return qualified_signals
 
 
 def sync_closed_ctrader_trades(
@@ -242,21 +261,27 @@ def run_ctrader_cloud_loop():
                 if uname and cid:
                     chat_by_user[uname] = cid
 
+            shared_signals = (
+                {}
+                if weekend
+                else scan_public_market_signals(
+                    cloud, shard, ai_shadow, telegram_sent_cache
+                )
+            )
+
             all_open_tickets, merged_pnl_map = runner.run_cycle(
                 cloud=cloud,
                 ai_shadow=ai_shadow,
                 active_users=active_users,
                 weekend=weekend,
                 admin_chat=admin_chat,
+                shared_signals=shared_signals,
             )
 
             if weekend:
                 time.sleep(300)
                 continue
 
-            scan_public_market_signals(
-                cloud, shard, ai_shadow, telegram_sent_cache
-            )
             sync_closed_ctrader_trades(
                 cloud, shard, all_open_tickets, merged_pnl_map, chat_by_user
             )
