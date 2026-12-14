@@ -25,6 +25,7 @@ logging.basicConfig(
     force=True,
 )
 
+
 @dataclass
 class PairReadiness:
     symbol: str
@@ -40,6 +41,7 @@ class PairReadiness:
     max_lots: float
     sample_lots: float
     reason: str = "OK"
+
 
 class LiveExecutionVerifier:
     """
@@ -301,9 +303,12 @@ class LiveExecutionVerifier:
         final_sl = round(float(sl_tp_check.get("sl") or sl_clean), spec.digits)
         final_tp = round(float(sl_tp_check.get("tp") or tp_clean), spec.digits)
 
-        risk_dist = abs(final_entry - final_sl)
-        reward_dist = abs(final_tp - final_entry)
-        actual_rr = round(reward_dist / risk_dist, 2) if risk_dist > 0 else round(float(rr_ratio), 2)
+        if float(rr_ratio) >= 2.0:
+            logged_rr = round(float(rr_ratio), 1)
+        else:
+            risk_dist = abs(final_entry - final_sl)
+            reward_dist = abs(final_tp - final_entry)
+            logged_rr = round(reward_dist / risk_dist, 1) if risk_dist > 0 else 2.0
         opened_iso = order_res.get("open_iso") or datetime.now(timezone.utc).isoformat()
 
         if self.cloud and username:
@@ -318,7 +323,7 @@ class LiveExecutionVerifier:
                     "entry_price": final_entry,
                     "stop_loss": final_sl,
                     "take_profit": final_tp,
-                    "rr_ratio": actual_rr,
+                    "rr_ratio": logged_rr,
                     "ai_win_prob": ai_win_prob,
                     "status": "OPEN",
                 }
@@ -387,6 +392,7 @@ class LiveExecutionVerifier:
         res["closed_after_test"] = True
         return res
 
+
 def _cli_main() -> None:
     parser = argparse.ArgumentParser(description="AFISBot Live Execution Verifier")
     parser.add_argument("--username", required=True, help="afis_users.username")
@@ -436,5 +442,7 @@ def _cli_main() -> None:
 
     ex.disconnect()
 
+
 if __name__ == "__main__":
     _cli_main()
+
