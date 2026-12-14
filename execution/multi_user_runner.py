@@ -24,7 +24,6 @@ RENEW_WINDOW_SECONDS = 5 * 86400
 MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
 
-
 class MultiUserCTraderRunner:
     """
     Concurrent, isolated multi-tenant execution manager for AFISBot.
@@ -69,7 +68,6 @@ class MultiUserCTraderRunner:
             ).execute()
         except Exception as e:
             logging.warning("Telemetry update warning [%s]: %s", username, e)
-
 
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
@@ -154,7 +152,6 @@ class MultiUserCTraderRunner:
         )
         return True
 
-
     def _ensure_user_executor(
         self,
         cloud: AFISCloudSync,
@@ -237,7 +234,6 @@ class MultiUserCTraderRunner:
                 upd["ctrader_refresh_token"] = ""
             self._update_telemetry(cloud, uname, upd)
             return None
-
 
         resolved_key = str(val.get("resolved_ctid") or raw_acc_key)
         with self._pool_lock:
@@ -339,7 +335,6 @@ class MultiUserCTraderRunner:
                 "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
             )
 
-
     def _process_single_user(
         self,
         cloud: AFISCloudSync,
@@ -438,7 +433,6 @@ class MultiUserCTraderRunner:
             min_rr_val = float(user_cfg["min_rr"]) or 2.0
             max_tier_rr = max(2, min(5, int(math.floor(min_rr_val + 1e-9))))
 
-
             ex.refresh_account_and_positions()
             time.sleep(1.0)
             pnl_map.update(ex.closed_pnl_by_position)
@@ -477,17 +471,30 @@ class MultiUserCTraderRunner:
                     sh = shared_signals[symbol]
                     capped_rr = float(min(max_tier_rr, max(2, int(round(sh["rr"])))))
                     risk_d = abs(float(sh["entry"]) - float(sh["sl"]))
-                    if risk_d > 0:
-                        capped_tp = (
-                            (float(sh["entry"]) + capped_rr * risk_d)
+                    with ex._lock:
+                        b_bid = ex._latest_bid.get(symbol)
+                        b_ask = ex._latest_ask.get(symbol)
+                    broker_spot = (
+                        (b_ask if sh["direction"] == "BUY" else b_bid)
+                        or latest_prices.get(symbol)
+                        or float(sh["entry"])
+                    )
+                    if risk_d > 0 and broker_spot > 0:
+                        adj_sl = (
+                            (broker_spot - risk_d)
                             if sh["direction"] == "BUY"
-                            else (float(sh["entry"]) - capped_rr * risk_d)
+                            else (broker_spot + risk_d)
+                        )
+                        adj_tp = (
+                            (broker_spot + capped_rr * risk_d)
+                            if sh["direction"] == "BUY"
+                            else (broker_spot - capped_rr * risk_d)
                         )
                         sig = {
                             "direction": sh["direction"],
-                            "entry": float(sh["entry"]),
-                            "sl": float(sh["sl"]),
-                            "tp": capped_tp,
+                            "entry": float(broker_spot),
+                            "sl": float(adj_sl),
+                            "tp": float(adj_tp),
                             "rr": capped_rr,
                         }
                         ai_prob = float(sh.get("ai_prob", 0.0))
@@ -613,5 +620,4 @@ class MultiUserCTraderRunner:
                     )
 
         return all_open_tickets, merged_pnl_map
-
 
