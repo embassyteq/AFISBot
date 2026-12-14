@@ -5,14 +5,12 @@ import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
 MIN_SL_DOLLARS = 2.00  # Minimum structural SL floor ($2.00)
-MAX_SL_DOLLARS = 8.00  # Hard structural SL ceiling ($8.00 max)
-
+MAX_SL_DOLLARS = 5.50  # Tight high-precision SL ceiling ($5.50 max; never > $8.00)
 
 def _completed(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or len(df) < 5:
         return pd.DataFrame()
     return df.iloc[:-1].copy()
-
 
 def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     high, low, close = df["high"], df["low"], df["close"]
@@ -22,7 +20,6 @@ def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
         axis=1,
     ).max(axis=1)
     return tr.rolling(period).mean()
-
 
 def _find_swings(
     df: pd.DataFrame, left: int = 2, right: int = 2
@@ -39,7 +36,6 @@ def _find_swings(
         if l_vals[i] == min(l_vals[i - left : i + right + 1]):
             lows.append((i, float(l_vals[i]), idx_vals[i]))
     return highs, lows
-
 
 def _classify_market_bias(
     h4: pd.DataFrame, h1: pd.DataFrame
@@ -67,17 +63,16 @@ def _classify_market_bias(
     h1_close = float(h1_c["close"].iloc[-1])
 
     h1_struct_bull = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
-        h1_hi[-1][1] > h1_hi[-2][1] or h1_lo[-1][1] > h1_lo[-2][1]
+        h1_hi[-1][1] > h1_hi[-2][1] and h1_lo[-1][1] > h1_lo[-2][1]
     )
     h1_struct_bear = len(h1_hi) >= 2 and len(h1_lo) >= 2 and (
-        h1_hi[-1][1] < h1_hi[-2][1] or h1_lo[-1][1] < h1_lo[-2][1]
+        h1_hi[-1][1] < h1_hi[-2][1] and h1_lo[-1][1] < h1_lo[-2][1]
     )
 
-    h1_bull = h1_close > h1_ema50 and (h1_struct_bull or h1_close > h1_ema200)
-    h1_bear = h1_close < h1_ema50 and (h1_struct_bear or h1_close < h1_ema200)
+    h1_bull = h1_close > h1_ema50 and h1_close > h1_ema200 and h1_struct_bull
+    h1_bear = h1_close < h1_ema50 and h1_close < h1_ema200 and h1_struct_bear
     h1_state = "BULLISH" if h1_bull else ("BEARISH" if h1_bear else "RANGING")
 
-    # H1 dealing-range position (0.0 = deep discount, 1.0 = deep premium)
     rng_hi = float(h1_c["high"].tail(48).max())
     rng_lo = float(h1_c["low"].tail(48).min())
     range_pos = (
@@ -86,18 +81,13 @@ def _classify_market_bias(
         else 0.5
     )
 
-    # Allow H1 trend even when H4 is ranging; block direct clash (H4 bull vs H1 bear)
+    # Require confirmed H1 trend + non-opposing H4 context (allows H4 RANGING)
     if h1_bull and h4_state != "BEARISH":
         return "BULLISH", h4_state, h1_state, range_pos
     if h1_bear and h4_state != "BULLISH":
         return "BEARISH", h4_state, h1_state, range_pos
-    if h4_bull and h1_state == "RANGING":
-        return "BULLISH", h4_state, h1_state, range_pos
-    if h4_bear and h1_state == "RANGING":
-        return "BEARISH", h4_state, h1_state, range_pos
 
     return "RANGING", h4_state, h1_state, range_pos
-
 
 def _map_liquidity(
     h4: pd.DataFrame, h1: pd.DataFrame, m15: pd.DataFrame
@@ -142,28 +132,30 @@ def _map_liquidity(
         "SSL": sorted(set(round(x, 2) for x in ssl)),
     }
 
-
 def _detect_m15_trigger(
     m15: pd.DataFrame,
     bias: str,
     range_pos: float,
     liq: dict[str, list[float]],
 ) -> tuple[str | None, str | None, float | None, object]:
+    if bias == "RANGING":
+        return None, None, None, None
+
     m15_c = _completed(m15).tail(32)
     if len(m15_c) < 12:
         return None, None, None, None
 
-    recent = m15_c.tail(10)
+    recent = m15_c.tail(8)
     last_close = float(recent["close"].iloc[-1])
 
-    # 1. Primary: Liquidity-Sweep Reversal (with Premium/Discount alignment)
-    if bias in ("BULLISH", "RANGING") and range_pos <= 0.58:
+    # 1. Primary: Liquidity-Sweep Reversal in Discount (BUY) or Premium (SELL)
+    if bias == "BULLISH" and range_pos <= 0.50:
         sweep_low = float(recent["low"].min())
         for lvl in liq["SSL"]:
             if sweep_low < lvl and last_close > lvl:
                 return "BUY", "LBMST_SWEEP_REVERSAL", sweep_low, recent["low"].idxmin()
 
-    if bias in ("BEARISH", "RANGING") and range_pos >= 0.42:
+    if bias == "BEARISH" and range_pos >= 0.50:
         sweep_high = float(recent["high"].max())
         for lvl in liq["BSL"]:
             if sweep_high > lvl and last_close < lvl:
@@ -171,15 +163,14 @@ def _detect_m15_trigger(
 
     # 2. Secondary: Trend Continuation (M15 BOS + pullback into discount/premium)
     sh, sl = _find_swings(m15_c, 2, 2)
-    if bias == "BULLISH" and range_pos <= 0.60 and len(sh) >= 2 and len(sl) >= 1:
-        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0015:
+    if bias == "BULLISH" and range_pos <= 0.52 and len(sh) >= 2 and len(sl) >= 1:
+        if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.001:
             return "BUY", "LBMST_CONTINUATION", float(sl[-1][1]), sl[-1][2]
-    if bias == "BEARISH" and range_pos >= 0.40 and len(sl) >= 2 and len(sh) >= 1:
-        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.9985:
+    if bias == "BEARISH" and range_pos >= 0.48 and len(sl) >= 2 and len(sh) >= 1:
+        if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.999:
             return "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), sh[-1][2]
 
     return None, None, None, None
-
 
 def _select_structural_sl(
     direction: str,
@@ -188,10 +179,6 @@ def _select_structural_sl(
     m5_swing: float,
     atr_m5: float,
 ) -> tuple[float | None, float, str]:
-    """
-    Dynamically selects the exact structural stop-loss from market swings/liquidity
-    within the [$2.00, $8.00] corridor (never picks $8.00 arbitrarily).
-    """
     buf = round(max(0.25, 0.25 * atr_m5), 2)
 
     if direction == "BUY":
@@ -200,10 +187,10 @@ def _select_structural_sl(
         cand_m5 = round(m5_swing - buf, 2)
         dist_m5 = round(entry - cand_m5, 2)
 
-        if 1.30 <= dist_m15 <= MAX_SL_DOLLARS:
+        if 1.40 <= dist_m15 <= MAX_SL_DOLLARS:
             final_dist = max(MIN_SL_DOLLARS, dist_m15)
             return round(entry - final_dist, 2), round(final_dist, 2), "M15_SWEEP"
-        if 1.30 <= dist_m5 <= MAX_SL_DOLLARS:
+        if 1.40 <= dist_m5 <= MAX_SL_DOLLARS:
             final_dist = max(MIN_SL_DOLLARS, dist_m5)
             return round(entry - final_dist, 2), round(final_dist, 2), "M5_SWING"
         return None, dist_m5, "OUT_OF_RANGE"
@@ -213,14 +200,13 @@ def _select_structural_sl(
     cand_m5 = round(m5_swing + buf, 2)
     dist_m5 = round(cand_m5 - entry, 2)
 
-    if 1.30 <= dist_m15 <= MAX_SL_DOLLARS:
+    if 1.40 <= dist_m15 <= MAX_SL_DOLLARS:
         final_dist = max(MIN_SL_DOLLARS, dist_m15)
         return round(entry + final_dist, 2), round(final_dist, 2), "M15_SWEEP"
-    if 1.30 <= dist_m5 <= MAX_SL_DOLLARS:
+    if 1.40 <= dist_m5 <= MAX_SL_DOLLARS:
         final_dist = max(MIN_SL_DOLLARS, dist_m5)
         return round(entry + final_dist, 2), round(final_dist, 2), "M5_SWING"
     return None, dist_m5, "OUT_OF_RANGE"
-
 
 def _detect_m5_entry(
     m5: pd.DataFrame, direction: str, m15_sweep_extreme: float
@@ -234,13 +220,14 @@ def _detect_m5_entry(
     if np.isnan(atr_now) or atr_now <= 0:
         return None
 
-    start_idx = max(4, len(m5_c) - 14)
+    start_idx = max(4, len(m5_c) - 12)
     for idx in range(len(m5_c) - 4, start_idx - 1, -1):
         c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
         body = abs(float(c2["close"]) - float(c2["open"]))
         rng = float(c2["high"]) - float(c2["low"])
         c2_atr = float(c2["atr"]) if not np.isnan(c2["atr"]) else atr_now
-        if rng <= 0 or body < 0.95 * c2_atr or (body / rng) < 0.55:
+        # High-precision institutional displacement filter
+        if rng <= 0 or body < 1.15 * c2_atr or (body / rng) < 0.62:
             continue
 
         prior_window = m5_c.iloc[max(0, idx - 6) : idx + 1]
@@ -252,13 +239,19 @@ def _detect_m5_entry(
                 and float(c3["low"]) > float(c1["high"])
             ):
                 fvg_lo, fvg_hi = float(c1["high"]), float(c3["low"])
-                if (fvg_hi - fvg_lo) < 0.15 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.20 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
                 local_lo = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
                 if after["low"].min() < local_lo or after["close"].min() < fvg_lo:
                     continue
-                if float(after.tail(3)["low"].min()) <= fvg_hi and float(m5_c["close"].iloc[-1]) >= fvg_lo:
+                last_bar = m5_c.iloc[-1]
+                # Require active rejection close in upper half of candle inside FVG
+                if (
+                    float(after.tail(3)["low"].min()) <= fvg_hi
+                    and float(last_bar["close"]) >= fvg_lo
+                    and float(last_bar["close"]) > float(last_bar["open"])
+                ):
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     sl, sl_dist, anchor_src = _select_structural_sl(
                         "BUY", mid, m15_sweep_extreme, local_lo, atr_now
@@ -274,13 +267,18 @@ def _detect_m5_entry(
                 and float(c3["high"]) < float(c1["low"])
             ):
                 fvg_lo, fvg_hi = float(c3["high"]), float(c1["low"])
-                if (fvg_hi - fvg_lo) < 0.15 * atr_now:
+                if (fvg_hi - fvg_lo) < 0.20 * atr_now:
                     continue
                 after = m5_c.iloc[idx + 2 :]
                 local_hi = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
                 if after["high"].max() > local_hi or after["close"].max() > fvg_hi:
                     continue
-                if float(after.tail(3)["high"].max()) >= fvg_lo and float(m5_c["close"].iloc[-1]) <= fvg_hi:
+                last_bar = m5_c.iloc[-1]
+                if (
+                    float(after.tail(3)["high"].max()) >= fvg_lo
+                    and float(last_bar["close"]) <= fvg_hi
+                    and float(last_bar["close"]) < float(last_bar["open"])
+                ):
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     sl, sl_dist, anchor_src = _select_structural_sl(
                         "SELL", mid, m15_sweep_extreme, local_hi, atr_now
@@ -288,7 +286,6 @@ def _detect_m5_entry(
                     if sl is not None:
                         return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src}
     return None
-
 
 def _select_discrete_rr(
     direction: str,
@@ -323,7 +320,6 @@ def _select_discrete_rr(
             break
     return float(chosen), round(entry - chosen * risk_dist, 2)
 
-
 def evaluate_xauusd_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -332,15 +328,22 @@ def evaluate_xauusd_setup(
     min_rr: float = 2.0,
 ) -> dict:
     bias, h4_state, h1_state, range_pos = _classify_market_bias(h4, h1)
-    liq = _map_liquidity(h4, h1, m15)
+    if bias == "RANGING":
+        return {
+            "signal": None,
+            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting H1 trend",
+            "h4": h4_state,
+            "h1": h1_state,
+        }
 
+    liq = _map_liquidity(h4, h1, m15)
     direction, setup_model, sweep_lvl, sweep_ts = _detect_m15_trigger(
         m15, bias, range_pos, liq
     )
     if not direction or not setup_model or sweep_lvl is None:
         return {
             "signal": None,
-            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting liquidity sweep",
+            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting sweep in zone",
             "h4": h4_state,
             "h1": h1_state,
         }
@@ -349,7 +352,7 @@ def evaluate_xauusd_setup(
     if not m5_setup:
         return {
             "signal": None,
-            "stage": f"{setup_model} ({direction}) • Awaiting M5 FVG & $2-$8 structural SL",
+            "stage": f"{setup_model} ({direction}) • Awaiting M5 rejection & $2-$5.50 SL",
             "h4": h4_state,
             "h1": h1_state,
         }
@@ -376,5 +379,4 @@ def evaluate_xauusd_setup(
         "h4": h4_state,
         "h1": h1_state,
     }
-
 
