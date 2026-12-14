@@ -24,7 +24,6 @@ from execution.preflight_check import (
 
 TcpProtocol.MAX_LENGTH = 10 * 1024 * 1024
 
-
 @dataclass
 class SymbolSpec:
     symbol_id: int
@@ -38,7 +37,6 @@ class SymbolSpec:
     base_asset_id: int
     quote_asset_id: int
     trading_mode: int
-
 
 class CTraderOpenAPIExecutor:
     ALIASES = {
@@ -109,6 +107,7 @@ class CTraderOpenAPIExecutor:
         self._conv_ask: Optional[float] = None
 
         self.open_positions: List[dict] = []
+        self._initial_risk_by_pos: Dict[int, float] = {}
         self.closed_pnl_by_position: Dict[int, float] = {}
         self.closed_ts_by_position: Dict[int, str] = {}
         self._deals_evt: Optional[threading.Event] = None
@@ -760,10 +759,13 @@ class CTraderOpenAPIExecutor:
         if isinstance(payload, ProtoOAReconcileRes):
             positions = []
             with self._lock:
+                active_ids = set()
                 for p in payload.position:
                     comment = getattr(p.tradeData, "comment", "")
                     if not comment.startswith("AFIS_v1"):
                         continue
+                    pid = int(p.positionId)
+                    active_ids.add(pid)
                     sid = int(p.tradeData.symbolId)
                     sym = self._id_to_canonical.get(sid, "UNKNOWN")
                     side = (
@@ -772,17 +774,26 @@ class CTraderOpenAPIExecutor:
                         else "SELL"
                     )
                     open_ms = int(getattr(p.tradeData, "openTimestamp", 0) or 0)
+                    entry_px = float(getattr(p, "price", 0.0))
+                    sl_px = float(getattr(p, "stopLoss", 0.0))
+                    if pid not in self._initial_risk_by_pos and entry_px > 0 and sl_px > 0:
+                        init_r = abs(entry_px - sl_px)
+                        if init_r > 0:
+                            self._initial_risk_by_pos[pid] = init_r
                     positions.append(
                         {
-                            "ticket": int(p.positionId),
+                            "ticket": pid,
                             "symbol": sym,
                             "direction": side,
-                            "entry": float(getattr(p, "price", 0.0)),
-                            "sl": float(getattr(p, "stopLoss", 0.0)),
+                            "entry": entry_px,
+                            "sl": sl_px,
                             "tp": float(getattr(p, "takeProfit", 0.0)),
                             "open_iso": self._ms_to_iso(open_ms),
                         }
                     )
+                for stale_id in list(self._initial_risk_by_pos.keys()):
+                    if stale_id not in active_ids:
+                        self._initial_risk_by_pos.pop(stale_id, None)
                 self.open_positions = positions
 
         elif isinstance(payload, ProtoOAExecutionEvent):
@@ -964,10 +975,12 @@ class CTraderOpenAPIExecutor:
 
         for pos in snapshot:
             sym = pos["symbol"]
+            pid = int(pos["ticket"])
             with self._lock:
                 spec = self.specs.get(sym)
                 bid = self._latest_bid.get(sym)
                 ask = self._latest_ask.get(sym)
+                init_r = self._initial_risk_by_pos.get(pid)
             if not spec:
                 continue
 
@@ -982,26 +995,36 @@ class CTraderOpenAPIExecutor:
             if not entry or not sl:
                 continue
 
-            pad = 0.5 * (10 ** (-spec.pip_position))
-            be = round(entry + (pad if direction == "BUY" else -pad), spec.digits)
+            risk_d = init_r if (init_r and init_r > 0) else abs(entry - sl)
+            if risk_d <= 0:
+                continue
+
+            min_step = 10 ** (-spec.digits)
+            target_sl = None
             if direction == "BUY":
-                risk_d = entry - sl
-                if risk_d <= 0 or buy_px < entry + 1.5 * risk_d or sl >= be:
+                if buy_px >= entry + (1.5 * risk_d):
+                    target_sl = round(buy_px - (1.0 * risk_d), spec.digits)
+                elif buy_px >= entry + (1.0 * risk_d):
+                    target_sl = round(entry + (0.05 * risk_d), spec.digits)
+                if target_sl is None or target_sl <= sl + min_step:
                     continue
             else:
-                risk_d = sl - entry
-                if risk_d <= 0 or sell_px > entry - 1.5 * risk_d or sl <= be:
+                if sell_px <= entry - (1.5 * risk_d):
+                    target_sl = round(sell_px + (1.0 * risk_d), spec.digits)
+                elif sell_px <= entry - (1.0 * risk_d):
+                    target_sl = round(entry - (0.05 * risk_d), spec.digits)
+                if target_sl is None or target_sl >= sl - min_step:
                     continue
 
             req = ProtoOAAmendPositionSLTPReq()
             req.ctidTraderAccountId = self.account_id
-            req.positionId = int(pos["ticket"])
-            req.stopLoss = be
+            req.positionId = pid
+            req.stopLoss = target_sl
             if tp > 0:
                 req.takeProfit = tp
             self._safe_send(req)
             with self._lock:
-                pos["sl"] = be
+                pos["sl"] = target_sl
 
     def place_market_order(
         self,
@@ -1063,12 +1086,16 @@ class CTraderOpenAPIExecutor:
         self._pending_orders.pop(msg_id, None)
         res = self._order_results.pop(msg_id, {})
         if done and res.get("ok"):
+            pid = int(res["ticket"])
+            actual_entry = float(res.get("entry") or entry_price or ref)
+            with self._lock:
+                self._initial_risk_by_pos[pid] = abs(actual_entry - float(stop_loss))
             return {
                 "ok": True,
-                "ticket": res["ticket"],
+                "ticket": pid,
                 "lots": round(vol_cents / spec.lot_size, 4),
                 "volume": vol_cents,
-                "entry": res.get("entry") or entry_price or ref,
+                "entry": actual_entry,
                 "open_iso": res.get("open_iso"),
             }
         return {"ok": False, "error": res.get("error", "Order timeout")}
