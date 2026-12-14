@@ -25,6 +25,7 @@ def send_telegram_signal(
     digits = 5 if "GBP" in symbol.upper() else 2
     side_icon = "🟢 BUY" if direction.upper() == "BUY" else "🔴 SELL"
     mode_tag = "LIVE" if is_live else ("SCANNER" if lots <= 0 else "DEMO")
+    display_account = "AFISBot" if mode_tag == "SCANNER" else (str(username or "").strip() or "AFISBot")
 
     text = (
         f"🚀 *AFISBot Signal Alert* [{mode_tag}]\n"
@@ -36,10 +37,10 @@ def send_telegram_signal(
         f"• *Risk/Reward:* `1:{rr:.1f}`\n"
         f"• *Lot Size:* `{lots:.2f}`\n"
         f"• *AI Shadow:* `{ai_prob:.1f}%`\n"
-        f"• *Account:* `{username}`"
+        f"• *Account:* `{display_account}`"
     )
 
-    api_url = "https://" + f"api.telegram.org/bot{token}/sendMessage"
+    api_url = f"https://telegram.org{token}/sendMessage"
     payload = json.dumps({
         "chat_id": target_chat,
         "text": text,
@@ -58,3 +59,4 @@ def send_telegram_signal(
     except Exception as e:
         print(f"[Telegram Alert Error] {e}")
         return False
+
