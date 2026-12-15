@@ -15,8 +15,7 @@ AI_MEMORY_USER = "__AI_SCAN_MEMORY__"
 class AFISShadowClassifier:
     """
     Self-Learning AI Setup Evaluator (Random Forest + Gradient Boosting + Logistic Regression).
-    Persists deduplicated scanner & live trade lessons in Supabase (afis_trades) and blocks
-    both toxic clusters (>= 60% loss rate) and specific historical losing setups.
+    Blocks exact historical losing setups without over-blocking profitable R:R/session clusters.
     """
     _SHARED_SCAN_MEMORY: dict[str, dict] = {}
 
@@ -153,12 +152,12 @@ class AFISShadowClassifier:
             total = st["wins"] + st["losses"]
             loss_rate = st["losses"] / total if total > 0 else 0.0
             self.loss_bucket_rates[k] = (total, round(loss_rate * 100.0, 1))
-            if total >= 3 and loss_rate >= 0.60:
+            if total >= 6 and loss_rate >= 0.75:
                 worst_reasons.append(f"{k} ({round(loss_rate * 100)}% loss)")
 
         if hist_X and self._base_X is not None and self._base_y is not None:
-            X_real = np.repeat(np.array(hist_X, dtype=float), 5, axis=0)
-            y_real = np.repeat(np.array(hist_y, dtype=int), 5, axis=0)
+            X_real = np.repeat(np.array(hist_X, dtype=float), 3, axis=0)
+            y_real = np.repeat(np.array(hist_y, dtype=int), 3, axis=0)
             X_comb = np.vstack([self._base_X, X_real])
             y_comb = np.concatenate([self._base_y, y_real])
             for model in self.models.values():
@@ -310,10 +309,10 @@ class AFISShadowClassifier:
 
         for key in (f"{sym}|{side}|1:{rr_tier}", f"{sym}|{side}|{sess_name}"):
             total, loss_pct = self.loss_bucket_rates.get(key, (0, 0.0))
-            if total >= 3 and loss_pct >= 60.0:
+            if total >= 6 and loss_pct >= 75.0:
                 return False, f"AI Loss-Guard blocked ({key} has {loss_pct:.0f}% historical loss rate)"
 
-        if ai_win_prob < 52.0:
-            return False, f"AI Loss-Guard blocked (win prob {ai_win_prob:.1f}% < 52.0%)"
+        if ai_win_prob < 48.0:
+            return False, f"AI Loss-Guard blocked (win prob {ai_win_prob:.1f}% < 48.0%)"
 
         return True, "OK"
