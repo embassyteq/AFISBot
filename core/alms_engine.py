@@ -6,7 +6,6 @@ import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
 
-
 @dataclass
 class TradeCandidate:
     symbol: str
@@ -31,7 +30,6 @@ class TradeCandidate:
     rationale: str
     expiry_condition: str
     extra: dict = field(default_factory=dict)
-
 
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     """Shared technical indicator utility for feature extraction."""
@@ -63,7 +61,6 @@ def _normalize_symbol(symbol: str) -> str:
         return "XAUUSD"
     return ""
 
-
 def _validate_ohlc_frame(df: pd.DataFrame, min_rows: int = 10) -> bool:
     if df is None or len(df) < min_rows:
         return False
@@ -78,7 +75,6 @@ def _validate_ohlc_frame(df: pd.DataFrame, min_rows: int = 10) -> bool:
     if (tail["high"] < tail["low"]).any():
         return False
     return True
-
 
 def _validate_candidate(sig: dict, norm_sym: str, app_rr: float) -> tuple[bool, str, dict]:
     if not isinstance(sig, dict):
@@ -171,12 +167,10 @@ def evaluate_alms_setup(
     raw_res["signal"] = clean_sig
     return raw_res
 
-
 def _ny_trading_day(ts: pd.Timestamp) -> str:
     t = pd.Timestamp(ts)
     t_ny = t.tz_convert(NY_TZ) if t.tzinfo is not None else t.tz_localize("UTC").tz_convert(NY_TZ)
     return (t_ny + pd.Timedelta(hours=7)).strftime("%Y-%m-%d")
-
 
 def _simulate_bar_exit(tr: dict, m15_bar: pd.Series, m5_slice: pd.DataFrame, spread_cost: float) -> tuple[bool, str, float]:
     """
@@ -291,7 +285,7 @@ def run_mobile_backtest(
         m5_sub = m5.loc[(m5.index >= ts) & (m5.index < next_ts)]
         still_open = []
         for tr in open_trades:
-            spread_cost = round(tr["risk_amt"] * 0.03, 2)  # Conservative spread/commission/slippage allowance
+            spread_cost = round(tr["risk_amt"] * 0.03, 2)
             closed, res_lbl, pnl = _simulate_bar_exit(tr, bar, m5_sub, spread_cost)
             if closed:
                 balance += pnl
@@ -300,6 +294,20 @@ def run_mobile_backtest(
                 tr["pnl"] = round(pnl, 2)
                 tr["balance"] = round(balance, 2)
                 trades.append(tr)
+                if ai_classifier is not None and hasattr(ai_classifier, "observe_closed_trade"):
+                    ai_classifier.observe_closed_trade(
+                        symbol=norm_sym,
+                        direction=tr["direction"],
+                        entry_time=str(tr["entry_time"]),
+                        entry=tr["entry"],
+                        sl=tr["sl"],
+                        tp=tr["tp"],
+                        rr=tr["rr"],
+                        pnl=tr["pnl"],
+                        result=res_lbl,
+                        features=tr.get("features"),
+                        setup_model=tr.get("setup_model", ""),
+                    )
             else:
                 still_open.append(tr)
         open_trades = still_open
@@ -324,7 +332,6 @@ def run_mobile_backtest(
         ):
             continue
 
-        # Feed strictly completed candles up to ts
         m15_win = m15.iloc[: i + 2].tail(240)
         h1_win = h1.loc[:ts].tail(240)
         h4_win = h4.loc[:ts].tail(240)
@@ -337,9 +344,18 @@ def run_mobile_backtest(
             if sig_id in taken_signals:
                 continue
 
+            feat_arr = None
+            feat_list = None
             if ai_classifier is not None:
                 bar_dt = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else None
-                sc = ai_classifier.score_setup(m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt)
+                feat_arr = ai_classifier.extract_features(
+                    m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt, direction=sig["direction"]
+                )
+                feat_list = [float(v) for v in feat_arr.flatten()]
+                sc = ai_classifier.score_setup(
+                    m15_win, h1_win, h4_win, sig["rr"],
+                    bar_time=bar_dt, symbol=norm_sym, direction=sig["direction"]
+                )
                 ok_ai, _ = ai_classifier.evaluate_trade_filter(
                     norm_sym,
                     sig["direction"],
@@ -349,6 +365,7 @@ def run_mobile_backtest(
                     sl=sig["sl"],
                     tp=sig["tp"],
                     is_backtest=True,
+                    features=feat_arr,
                 )
                 if not ok_ai:
                     continue
@@ -364,6 +381,7 @@ def run_mobile_backtest(
                 "rr": sig["rr"],
                 "setup_model": sig.get("setup_model", ""),
                 "session": sig.get("session", ""),
+                "features": feat_list,
                 "risk_dist": sig["risk_dist"],
                 "be_moved": False,
                 "trailed": False,
