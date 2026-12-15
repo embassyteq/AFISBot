@@ -127,11 +127,6 @@ def _active_ny_session(ts_ny: pd.Timestamp) -> str:
 
 
 def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
-    """
-    Explicitly tracks Asia (18:00-03:00 NY), London (03:00-08:00 NY),
-    New York (08:00-17:00 NY), and Previous Trading Day H/L with DST handling.
-    Labels levels COMPLETED vs DEVELOPING so active sessions are never treated as final.
-    """
     if len(m15_c) < 10 or not isinstance(m15_c.index, pd.DatetimeIndex):
         return []
 
@@ -142,7 +137,6 @@ def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
 
     levels: list[LiquidityLevel] = []
 
-    # 1. Previous Trading Day High & Low (Completed)
     prev_days = sorted(set(d for d in shifted_days if d < cur_trade_day))
     if prev_days:
         prev_day = prev_days[-1]
@@ -157,12 +151,11 @@ def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
                 pdl, "SSL", "PREV_DAY", "PREV_DAY", prev_day, "COMPLETED", 1.35, f"PDL_{prev_day}"
             ))
 
-    # 2. Explicit Session Windows for Current & Most Recent Prior Trading Day
     target_days = ([prev_days[-1]] if prev_days else []) + [cur_trade_day]
     session_specs = [
-        ("ASIA", 0, 9, 1.30),       # 18:00 -> 03:00 NY (00:00 -> 09:00 shifted)
-        ("LONDON", 9, 14, 1.30),    # 03:00 -> 08:00 NY (09:00 -> 14:00 shifted)
-        ("NEW_YORK", 14, 23, 1.25), # 08:00 -> 17:00 NY (14:00 -> 23:00 shifted)
+        ("ASIA", 0, 9, 1.30),
+        ("LONDON", 9, 14, 1.30),
+        ("NEW_YORK", 14, 23, 1.25),
     ]
     shifted_idx = idx_ny + pd.Timedelta(hours=6)
     last_shifted = last_ts + pd.Timedelta(hours=6)
@@ -177,7 +170,6 @@ def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
                 continue
             is_completed = (t_day < cur_trade_day) or (int(last_shifted.hour) >= s_end_hr)
             status = "COMPLETED" if is_completed else "DEVELOPING"
-            # Avoid carrying stale prior-day intraday sessions once current day's same session is active/done
             if t_day < cur_trade_day and (shifted_days == cur_trade_day).any():
                 cur_same = (shifted_days == cur_trade_day) & (shifted_idx.hour >= s_start_hr)
                 if cur_same.any() and sess_name != "NEW_YORK":
@@ -234,7 +226,6 @@ def _map_liquidity(
         ))
         raw_ssl.append(p)
 
-    # Calibrated Equal-High (EQH) and Equal-Low (EQL) clustering for XAUUSD
     for i in range(1, len(m15_sh)):
         p1, p2 = m15_sh[i - 1][1], m15_sh[i][1]
         if abs(p2 - p1) <= XAU_EQ_TOLERANCE:
@@ -298,16 +289,13 @@ def _detect_m15_trigger(
     prior_hist = m15_c.iloc[:-8]
     last_bar = recent.iloc[-1]
     last_close = float(last_bar["close"])
-    last_ts = recent.index[-1]
 
     min_penetration = max(0.20, 0.08 * atr_m15)
     candidates: list[tuple[float, str, str, float, pd.Timestamp, str]] = []
     completed_levels = [lv for lv in liq["LEVELS"] if lv.status == "COMPLETED"]
 
-    # 1. Exact-Level Sweep & Reclaim Reversal Candidates
     for lv in completed_levels:
         if lv.side == "SSL" and bias in ("BULLISH", "RANGING") and range_pos <= 0.62:
-            # Ensure level was not already swept & closed below earlier
             if not prior_hist.empty and float(prior_hist["close"].min()) < lv.price - min_penetration:
                 continue
             swept_bars = recent[recent["low"] <= lv.price - min_penetration]
@@ -315,7 +303,6 @@ def _detect_m15_trigger(
                 continue
             sweep_extreme = float(swept_bars["low"].min())
             sweep_ts = swept_bars["low"].idxmin()
-            # Reclaim must occur on or after the sweep candle
             post_sweep = recent.loc[sweep_ts:]
             reclaim_bars = post_sweep[post_sweep["close"] > lv.price]
             if reclaim_bars.empty:
@@ -325,7 +312,7 @@ def _detect_m15_trigger(
                 continue
             pen_depth = lv.price - sweep_extreme
             if pen_depth > 2.8 * atr_m15:
-                continue  # Full trend breakdown, not a liquidity sweep
+                continue
             reclaim_strength = (last_close - lv.price) / atr_m15
             bias_bonus = 0.35 if bias == "BULLISH" else 0.0
             score = lv.weight + bias_bonus + min(0.5, reclaim_strength) + min(0.4, room / (4.0 * atr_m15))
@@ -358,7 +345,6 @@ def _detect_m15_trigger(
             dedup = f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}"
             candidates.append((score, "SELL", model, sweep_extreme, sweep_ts, dedup))
 
-    # 2. Separate Setup: Session Breakout-and-Retest Continuation (completed session H/L only)
     session_levels = [lv for lv in completed_levels if lv.source in ("ASIA", "LONDON", "NEW_YORK", "PREV_DAY")]
     for lv in session_levels:
         if lv.side == "BSL" and bias == "BULLISH":
@@ -387,7 +373,6 @@ def _detect_m15_trigger(
                         score = lv.weight + 0.25 + min(0.4, room / (4.0 * atr_m15))
                         candidates.append((score, "SELL", f"LBMST_{lv.source}_BREAKOUT_RETEST", retest_high, retest_ts, f"{lv.level_id}_BO_{brk_ts.strftime('%Y%m%d')}"))
 
-    # 3. Existing Trend-Continuation BOS + Pullback Model
     sh, sl = _find_swings(m15_c, 2, 2)
     if bias == "BULLISH" and range_pos <= 0.62 and len(sh) >= 2 and len(sl) >= 1:
         if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0015:
@@ -450,7 +435,7 @@ def _detect_m5_entry(
     m15_sweep_extreme: float,
     sweep_ts: pd.Timestamp | None = None,
 ) -> dict | None:
-    m5_c = _completed(m5).tail(50).copy()
+    m5_c = _completed(m5).tail(60).copy()
     if len(m5_c) < 20:
         return None
 
@@ -459,7 +444,6 @@ def _detect_m5_entry(
     if np.isnan(atr_now) or atr_now <= 0:
         return None
 
-    # Enforce strict chronology: M5 displacement/MSS/FVG must occur AT OR AFTER M15 sweep_ts
     earliest_pos = 4
     if sweep_ts is not None and isinstance(m5_c.index, pd.DatetimeIndex):
         after_sweep = np.where(m5_c.index >= sweep_ts)[0]
@@ -467,7 +451,7 @@ def _detect_m5_entry(
             return None
         earliest_pos = max(4, int(after_sweep[0]))
 
-    start_idx = max(earliest_pos, len(m5_c) - 16)
+    start_idx = max(earliest_pos, len(m5_c) - 22)
     for idx in range(len(m5_c) - 4, start_idx - 1, -1):
         c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
         body = abs(float(c2["close"]) - float(c2["open"]))
@@ -491,9 +475,9 @@ def _detect_m5_entry(
                 local_lo = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
                 if after["low"].min() < local_lo or after["close"].min() < fvg_lo:
                     continue
-                recent_after = after.tail(2)
-                has_bull_reject = bool((recent_after["close"] > recent_after["open"]).any())
-                if float(after.tail(3)["low"].min()) <= fvg_hi and has_bull_reject:
+                retest_win = after.iloc[:5]
+                has_bull_reject = bool((retest_win["close"] > retest_win["open"]).any())
+                if float(retest_win["low"].min()) <= fvg_hi and has_bull_reject:
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     sl, sl_dist, anchor_src = _select_structural_sl(
                         "BUY", mid, m15_sweep_extreme, local_lo, atr_now
@@ -515,9 +499,9 @@ def _detect_m5_entry(
                 local_hi = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
                 if after["high"].max() > local_hi or after["close"].max() > fvg_hi:
                     continue
-                recent_after = after.tail(2)
-                has_bear_reject = bool((recent_after["close"] < recent_after["open"]).any())
-                if float(after.tail(3)["high"].max()) >= fvg_lo and has_bear_reject:
+                retest_win = after.iloc[:5]
+                has_bear_reject = bool((retest_win["close"] < retest_win["open"]).any())
+                if float(retest_win["high"].max()) >= fvg_lo and has_bear_reject:
                     mid = round((fvg_lo + fvg_hi) / 2.0, 2)
                     sl, sl_dist, anchor_src = _select_structural_sl(
                         "SELL", mid, m15_sweep_extreme, local_hi, atr_now
