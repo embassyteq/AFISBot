@@ -42,6 +42,8 @@ class MultiUserCTraderRunner:
         self.guards: Dict[str, AFISSafetyGuard] = {}
         self.user_locks: Dict[str, threading.Lock] = {}
         self.ctid_owner: Dict[str, str] = {}
+        self._live_ticket_meta: Dict[int, dict] = {}
+        self._learned_live_tickets: set = set()
 
     def _get_user_lock(self, username: str) -> threading.Lock:
         with self._pool_lock:
@@ -336,6 +338,39 @@ class MultiUserCTraderRunner:
                 "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
             )
 
+    def _record_closed_live_trades(
+        self, ai_shadow: AFISShadowClassifier, pnl_map: dict
+    ) -> None:
+        """Feeds real entry features of newly closed live cTrader positions into AI memory."""
+        if not pnl_map or not hasattr(ai_shadow, "observe_closed_trade"):
+            return
+        updated = False
+        with self._pool_lock:
+            for raw_tid, net_pnl in pnl_map.items():
+                tid = int(raw_tid)
+                if tid in self._learned_live_tickets or tid not in self._live_ticket_meta:
+                    continue
+                meta = self._live_ticket_meta.pop(tid)
+                self._learned_live_tickets.add(tid)
+                res_lbl = "TP" if float(net_pnl) > 0 else ("SL" if float(net_pnl) < 0 else "BE")
+                ai_shadow.observe_closed_trade(
+                    symbol=meta["symbol"],
+                    direction=meta["direction"],
+                    entry_time=meta["entry_time"],
+                    entry=meta["entry"],
+                    sl=meta["sl"],
+                    tp=meta["tp"],
+                    rr=meta["rr"],
+                    pnl=float(net_pnl),
+                    result=res_lbl,
+                    features=meta.get("features"),
+                    setup_model=meta.get("setup_model", ""),
+                )
+                updated = True
+        if updated and hasattr(ai_shadow, "_fit_from_records"):
+            ai_shadow._fit_from_records(list(AFISShadowClassifier._SHARED_SCAN_MEMORY.values()))
+            ai_shadow._save_local_backup()
+
     def _process_single_user(
         self,
         cloud: AFISCloudSync,
@@ -437,6 +472,7 @@ class MultiUserCTraderRunner:
             ex.refresh_account_and_positions()
             time.sleep(1.0)
             pnl_map.update(ex.closed_pnl_by_position)
+            self._record_closed_live_trades(ai_shadow, pnl_map)
             for pos in ex.open_positions:
                 if pos.get("ticket"):
                     open_tickets.add(int(pos["ticket"]))
@@ -456,18 +492,24 @@ class MultiUserCTraderRunner:
 
                 sig = None
                 ai_prob = 0.0
+                feat_arr = None
                 stage_txt = "Syncing broker candles"
-                if all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4)):
+                has_full_bars = all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4))
+                if has_full_bars:
                     ev = evaluate_alms_setup(
                         m5, m15, h1, h4, min_rr=min_rr_val, symbol=symbol
                     )
                     sig = ev.get("signal")
                     stage_txt = ev.get("stage", "Scanning")
                     if sig:
+                        feat_arr = ai_shadow.extract_features(
+                            m15, h1, h4, sig["rr"], direction=sig["direction"]
+                        )
                         ai_prob = float(
-                            ai_shadow.score_setup(m15, h1, h4, sig["rr"]).get(
-                                "ai_win_prob", 0.0
-                            )
+                            ai_shadow.score_setup(
+                                m15, h1, h4, sig["rr"],
+                                symbol=symbol, direction=sig["direction"]
+                            ).get("ai_win_prob", 0.0)
                         )
 
                 if not sig and symbol in shared_signals:
@@ -499,7 +541,12 @@ class MultiUserCTraderRunner:
                             "sl": float(adj_sl),
                             "tp": float(adj_tp),
                             "rr": capped_rr,
+                            "setup_model": sh.get("setup_model", "SHARED"),
                         }
+                        if has_full_bars:
+                            feat_arr = ai_shadow.extract_features(
+                                m15, h1, h4, capped_rr, direction=sh["direction"]
+                            )
                         ai_prob = float(sh.get("ai_prob", 0.0))
 
                 if not sig:
@@ -511,6 +558,10 @@ class MultiUserCTraderRunner:
                     direction=sig["direction"],
                     rr_ratio=sig["rr"],
                     ai_win_prob=ai_prob,
+                    sl=sig["sl"],
+                    tp=sig["tp"],
+                    is_backtest=False,
+                    features=feat_arr,
                 )
                 if not ai_ok:
                     pair_notes.append(f"{symbol} skipped: {ai_reason}")
@@ -539,8 +590,22 @@ class MultiUserCTraderRunner:
                     )
                     continue
 
-                pair_notes.append(f"{symbol}: Placed #{exec_res['ticket']} (1:{int(sig['rr'])})")
-                open_tickets.add(int(exec_res["ticket"]))
+                tid = int(exec_res["ticket"])
+                with self._pool_lock:
+                    self._live_ticket_meta[tid] = {
+                        "symbol": symbol,
+                        "direction": sig["direction"],
+                        "entry_time": exec_res.get("open_iso") or datetime.now(timezone.utc).isoformat(),
+                        "entry": exec_res["entry"],
+                        "sl": exec_res["sl"],
+                        "tp": exec_res["tp"],
+                        "rr": sig["rr"],
+                        "setup_model": sig.get("setup_model", ""),
+                        "features": [float(v) for v in feat_arr.flatten()] if feat_arr is not None else None,
+                    }
+
+                pair_notes.append(f"{symbol}: Placed #{tid} (1:{int(sig['rr'])})")
+                open_tickets.add(tid)
                 if chat_id:
                     send_telegram_signal(
                         symbol=symbol,
