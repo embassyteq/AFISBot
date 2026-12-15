@@ -5,12 +5,14 @@ import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
 MIN_SL_DOLLARS = 2.00  # Minimum structural SL floor ($2.00)
-MAX_SL_DOLLARS = 6.50  # High-precision structural SL ceiling ($6.50 max; never > $8.00)
+MAX_SL_DOLLARS = 8.00  # High-precision structural SL ceiling ($8.00 max)
+
 
 def _completed(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or len(df) < 5:
         return pd.DataFrame()
     return df.iloc[:-1].copy()
+
 
 def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     high, low, close = df["high"], df["low"], df["close"]
@@ -20,6 +22,7 @@ def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
         axis=1,
     ).max(axis=1)
     return tr.rolling(period).mean()
+
 
 def _find_swings(
     df: pd.DataFrame, left: int = 2, right: int = 2
@@ -36,6 +39,7 @@ def _find_swings(
         if l_vals[i] == min(l_vals[i - left : i + right + 1]):
             lows.append((i, float(l_vals[i]), idx_vals[i]))
     return highs, lows
+
 
 def _classify_market_bias(
     h4: pd.DataFrame, h1: pd.DataFrame
@@ -92,6 +96,7 @@ def _classify_market_bias(
 
     return "RANGING", h4_state, h1_state, range_pos
 
+
 def _map_liquidity(
     h4: pd.DataFrame, h1: pd.DataFrame, m15: pd.DataFrame
 ) -> dict[str, list[float]]:
@@ -135,15 +140,13 @@ def _map_liquidity(
         "SSL": sorted(set(round(x, 2) for x in ssl)),
     }
 
+
 def _detect_m15_trigger(
     m15: pd.DataFrame,
     bias: str,
     range_pos: float,
     liq: dict[str, list[float]],
 ) -> tuple[str | None, str | None, float | None, object]:
-    if bias == "RANGING":
-        return None, None, None, None
-
     m15_c = _completed(m15).tail(32)
     if len(m15_c) < 12:
         return None, None, None, None
@@ -151,8 +154,8 @@ def _detect_m15_trigger(
     recent = m15_c.tail(10)
     last_close = float(recent["close"].iloc[-1])
 
-    # 1. Primary: Liquidity-Sweep Reversal (dedup key anchored to swept level + day)
-    if bias == "BULLISH" and range_pos <= 0.60:
+    # 1. Primary: Liquidity-Sweep Reversal (supports trending & range-extreme sweeps)
+    if bias in ("BULLISH", "RANGING") and range_pos <= 0.58:
         sweep_low = float(recent["low"].min())
         for lvl in liq["SSL"]:
             if sweep_low < lvl and last_close > lvl:
@@ -160,7 +163,7 @@ def _detect_m15_trigger(
                 day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
                 return "BUY", "LBMST_SWEEP_REVERSAL", sweep_low, f"SSL_{lvl:.2f}_{day_tag}"
 
-    if bias == "BEARISH" and range_pos >= 0.40:
+    if bias in ("BEARISH", "RANGING") and range_pos >= 0.42:
         sweep_high = float(recent["high"].max())
         for lvl in liq["BSL"]:
             if sweep_high > lvl and last_close < lvl:
@@ -182,6 +185,7 @@ def _detect_m15_trigger(
             return "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), f"BOS_SELL_{sl[-2][1]:.2f}_{day_tag}"
 
     return None, None, None, None
+
 
 def _select_structural_sl(
     direction: str,
@@ -218,6 +222,7 @@ def _select_structural_sl(
         final_dist = max(MIN_SL_DOLLARS, dist_m5)
         return round(entry + final_dist, 2), round(final_dist, 2), "M5_SWING"
     return None, dist_m5, "OUT_OF_RANGE"
+
 
 def _detect_m5_entry(
     m5: pd.DataFrame, direction: str, m15_sweep_extreme: float
@@ -323,6 +328,7 @@ def _select_discrete_rr(
             break
     return float(chosen), round(entry - chosen * risk_dist, 2)
 
+
 def evaluate_xauusd_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -331,22 +337,15 @@ def evaluate_xauusd_setup(
     min_rr: float = 2.0,
 ) -> dict:
     bias, h4_state, h1_state, range_pos = _classify_market_bias(h4, h1)
-    if bias == "RANGING":
-        return {
-            "signal": None,
-            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting HTF trend",
-            "h4": h4_state,
-            "h1": h1_state,
-        }
-
     liq = _map_liquidity(h4, h1, m15)
+
     direction, setup_model, sweep_lvl, sweep_ts = _detect_m15_trigger(
         m15, bias, range_pos, liq
     )
     if not direction or not setup_model or sweep_lvl is None:
         return {
             "signal": None,
-            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting sweep in zone",
+            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting XAUUSD sweep in zone",
             "h4": h4_state,
             "h1": h1_state,
         }
@@ -355,7 +354,7 @@ def evaluate_xauusd_setup(
     if not m5_setup:
         return {
             "signal": None,
-            "stage": f"{setup_model} ({direction}) • Awaiting M5 rejection & $2-$6.50 SL",
+            "stage": f"{setup_model} ({direction}) • Awaiting M5 rejection & $2–$8.00 SL",
             "h4": h4_state,
             "h1": h1_state,
         }
