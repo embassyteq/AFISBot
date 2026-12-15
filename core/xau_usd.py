@@ -1,12 +1,13 @@
 from __future__ import annotations
 from dataclasses import dataclass
+import math
 from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
-MIN_SL_DOLLARS = 2.00  # Minimum structural SL floor ($2.00)
-MAX_SL_DOLLARS = 8.00  # High-precision structural SL ceiling ($8.00 max)
+MIN_SL_DOLLARS = 2.00    # Minimum structural SL floor ($2.00)
+MAX_SL_DOLLARS = 8.00    # High-precision structural SL ceiling ($8.00 max)
 XAU_EQ_TOLERANCE = 0.85  # Equal high/low clustering tolerance for Gold ($)
 
 
@@ -20,6 +21,7 @@ class LiquidityLevel:
     status: str        # "COMPLETED" or "DEVELOPING"
     weight: float      # Relevance weight for candidate ranking
     level_id: str      # Unique identifier for deduplication
+
 
 def _completed(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or len(df) < 5:
@@ -58,6 +60,17 @@ def _to_ny_index(df: pd.DataFrame) -> pd.DatetimeIndex:
     if df.index.tzinfo is not None:
         return df.index.tz_convert(NY_TZ)
     return df.index.tz_localize("UTC").tz_convert(NY_TZ)
+
+def _active_ny_session(ts: pd.Timestamp) -> str:
+    t_ny = ts.tz_convert(NY_TZ) if ts.tzinfo is not None else ts.tz_localize("UTC").tz_convert(NY_TZ)
+    hr = int(t_ny.hour)
+    if hr >= 18 or hr < 3:
+        return "ASIA"
+    if 3 <= hr < 8:
+        return "LONDON"
+    if 8 <= hr < 17:
+        return "NEW_YORK"
+    return "ROLLOVER"
 
 
 def _classify_market_bias(
@@ -115,17 +128,6 @@ def _classify_market_bias(
 
     return "RANGING", h4_state, h1_state, range_pos
 
-def _active_ny_session(ts_ny: pd.Timestamp) -> str:
-    hr = int(ts_ny.hour)
-    if hr >= 18 or hr < 3:
-        return "ASIA"
-    if 3 <= hr < 8:
-        return "LONDON"
-    if 8 <= hr < 17:
-        return "NEW_YORK"
-    return "ROLLOVER"
-
-
 def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
     if len(m15_c) < 10 or not isinstance(m15_c.index, pd.DatetimeIndex):
         return []
@@ -134,7 +136,6 @@ def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
     last_ts = idx_ny[-1]
     shifted_days = (idx_ny + pd.Timedelta(hours=6)).strftime("%Y-%m-%d")
     cur_trade_day = shifted_days[-1]
-
     levels: list[LiquidityLevel] = []
 
     prev_days = sorted(set(d for d in shifted_days if d < cur_trade_day))
@@ -142,13 +143,11 @@ def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
         prev_day = prev_days[-1]
         p_mask = shifted_days == prev_day
         if p_mask.any():
-            pdh = float(m15_c["high"].values[p_mask].max())
-            pdl = float(m15_c["low"].values[p_mask].min())
             levels.append(LiquidityLevel(
-                pdh, "BSL", "PREV_DAY", "PREV_DAY", prev_day, "COMPLETED", 1.35, f"PDH_{prev_day}"
+                float(m15_c["high"].values[p_mask].max()), "BSL", "PREV_DAY", "PREV_DAY", prev_day, "COMPLETED", 1.35, f"PDH_{prev_day}"
             ))
             levels.append(LiquidityLevel(
-                pdl, "SSL", "PREV_DAY", "PREV_DAY", prev_day, "COMPLETED", 1.35, f"PDL_{prev_day}"
+                float(m15_c["low"].values[p_mask].min()), "SSL", "PREV_DAY", "PREV_DAY", prev_day, "COMPLETED", 1.35, f"PDL_{prev_day}"
             ))
 
     target_days = ([prev_days[-1]] if prev_days else []) + [cur_trade_day]
@@ -175,13 +174,11 @@ def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
                 if cur_same.any() and sess_name != "NEW_YORK":
                     continue
 
-            s_hi = float(m15_c["high"].values[s_mask].max())
-            s_lo = float(m15_c["low"].values[s_mask].min())
             levels.append(LiquidityLevel(
-                s_hi, "BSL", sess_name, sess_name, t_day, status, weight, f"{sess_name}_H_{t_day}"
+                float(m15_c["high"].values[s_mask].max()), "BSL", sess_name, sess_name, t_day, status, weight, f"{sess_name}_H_{t_day}"
             ))
             levels.append(LiquidityLevel(
-                s_lo, "SSL", sess_name, sess_name, t_day, status, weight, f"{sess_name}_L_{t_day}"
+                float(m15_c["low"].values[s_mask].min()), "SSL", sess_name, sess_name, t_day, status, weight, f"{sess_name}_L_{t_day}"
             ))
 
     return levels
@@ -275,10 +272,10 @@ def _detect_m15_trigger(
     bias: str,
     range_pos: float,
     liq: dict[str, object],
-) -> tuple[str | None, str | None, float | None, pd.Timestamp | None, str]:
+) -> tuple[str | None, str | None, float | None, pd.Timestamp | None, str, float]:
     m15_c = _completed(m15).tail(40).copy()
     if len(m15_c) < 15:
-        return None, None, None, None, ""
+        return None, None, None, None, "", 0.0
 
     m15_c["atr"] = _compute_atr(m15_c, 14)
     atr_m15 = float(m15_c["atr"].iloc[-1])
@@ -287,11 +284,10 @@ def _detect_m15_trigger(
 
     recent = m15_c.tail(8)
     prior_hist = m15_c.iloc[:-8]
-    last_bar = recent.iloc[-1]
-    last_close = float(last_bar["close"])
+    last_close = float(recent["close"].iloc[-1])
 
     min_penetration = max(0.20, 0.08 * atr_m15)
-    candidates: list[tuple[float, str, str, float, pd.Timestamp, str]] = []
+    candidates: list[tuple[float, str, str, float, pd.Timestamp, str, float]] = []
     completed_levels = [lv for lv in liq["LEVELS"] if lv.status == "COMPLETED"]
 
     for lv in completed_levels:
@@ -303,22 +299,15 @@ def _detect_m15_trigger(
                 continue
             sweep_extreme = float(swept_bars["low"].min())
             sweep_ts = swept_bars["low"].idxmin()
-            post_sweep = recent.loc[sweep_ts:]
-            reclaim_bars = post_sweep[post_sweep["close"] > lv.price]
-            if reclaim_bars.empty:
+            if recent.loc[sweep_ts:][recent.loc[sweep_ts:]["close"] > lv.price].empty:
                 continue
             has_room, room = _has_opposing_room("BUY", last_close, atr_m15, liq)
-            if not has_room:
-                continue
-            pen_depth = lv.price - sweep_extreme
-            if pen_depth > 2.8 * atr_m15:
+            if not has_room or (lv.price - sweep_extreme) > 2.8 * atr_m15:
                 continue
             reclaim_strength = (last_close - lv.price) / atr_m15
             bias_bonus = 0.35 if bias == "BULLISH" else 0.0
             score = lv.weight + bias_bonus + min(0.5, reclaim_strength) + min(0.4, room / (4.0 * atr_m15))
-            model = f"LBMST_{lv.source}_SWEEP_REVERSAL"
-            dedup = f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}"
-            candidates.append((score, "BUY", model, sweep_extreme, sweep_ts, dedup))
+            candidates.append((score, "BUY", f"LBMST_{lv.source}_SWEEP_REVERSAL", sweep_extreme, sweep_ts, f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}", lv.price))
 
         elif lv.side == "BSL" and bias in ("BEARISH", "RANGING") and range_pos >= 0.38:
             if not prior_hist.empty and float(prior_hist["close"].max()) > lv.price + min_penetration:
@@ -328,22 +317,15 @@ def _detect_m15_trigger(
                 continue
             sweep_extreme = float(swept_bars["high"].max())
             sweep_ts = swept_bars["high"].idxmax()
-            post_sweep = recent.loc[sweep_ts:]
-            reclaim_bars = post_sweep[post_sweep["close"] < lv.price]
-            if reclaim_bars.empty:
+            if recent.loc[sweep_ts:][recent.loc[sweep_ts:]["close"] < lv.price].empty:
                 continue
             has_room, room = _has_opposing_room("SELL", last_close, atr_m15, liq)
-            if not has_room:
-                continue
-            pen_depth = sweep_extreme - lv.price
-            if pen_depth > 2.8 * atr_m15:
+            if not has_room or (sweep_extreme - lv.price) > 2.8 * atr_m15:
                 continue
             reclaim_strength = (lv.price - last_close) / atr_m15
             bias_bonus = 0.35 if bias == "BEARISH" else 0.0
             score = lv.weight + bias_bonus + min(0.5, reclaim_strength) + min(0.4, room / (4.0 * atr_m15))
-            model = f"LBMST_{lv.source}_SWEEP_REVERSAL"
-            dedup = f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}"
-            candidates.append((score, "SELL", model, sweep_extreme, sweep_ts, dedup))
+            candidates.append((score, "SELL", f"LBMST_{lv.source}_SWEEP_REVERSAL", sweep_extreme, sweep_ts, f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}", lv.price))
 
     session_levels = [lv for lv in completed_levels if lv.source in ("ASIA", "LONDON", "NEW_YORK", "PREV_DAY")]
     for lv in session_levels:
@@ -355,10 +337,7 @@ def _detect_m15_trigger(
                 if not after_brk.empty and float(after_brk["low"].min()) <= lv.price + (0.20 * atr_m15) and last_close > lv.price:
                     has_room, room = _has_opposing_room("BUY", last_close, atr_m15, liq)
                     if has_room:
-                        retest_low = float(after_brk["low"].min())
-                        retest_ts = after_brk["low"].idxmin()
-                        score = lv.weight + 0.25 + min(0.4, room / (4.0 * atr_m15))
-                        candidates.append((score, "BUY", f"LBMST_{lv.source}_BREAKOUT_RETEST", retest_low, retest_ts, f"{lv.level_id}_BO_{brk_ts.strftime('%Y%m%d')}"))
+                        candidates.append((lv.weight + 0.25 + min(0.4, room / (4.0 * atr_m15)), "BUY", f"LBMST_{lv.source}_BREAKOUT_RETEST", float(after_brk["low"].min()), after_brk["low"].idxmin(), f"{lv.level_id}_BO_{brk_ts.strftime('%Y%m%d')}", lv.price))
 
         elif lv.side == "SSL" and bias == "BEARISH":
             break_bars = recent.iloc[:-1][recent.iloc[:-1]["close"] < lv.price - (0.25 * atr_m15)]
@@ -368,29 +347,26 @@ def _detect_m15_trigger(
                 if not after_brk.empty and float(after_brk["high"].max()) >= lv.price - (0.20 * atr_m15) and last_close < lv.price:
                     has_room, room = _has_opposing_room("SELL", last_close, atr_m15, liq)
                     if has_room:
-                        retest_high = float(after_brk["high"].max())
-                        retest_ts = after_brk["high"].idxmax()
-                        score = lv.weight + 0.25 + min(0.4, room / (4.0 * atr_m15))
-                        candidates.append((score, "SELL", f"LBMST_{lv.source}_BREAKOUT_RETEST", retest_high, retest_ts, f"{lv.level_id}_BO_{brk_ts.strftime('%Y%m%d')}"))
+                        candidates.append((lv.weight + 0.25 + min(0.4, room / (4.0 * atr_m15)), "SELL", f"LBMST_{lv.source}_BREAKOUT_RETEST", float(after_brk["high"].max()), after_brk["high"].idxmax(), f"{lv.level_id}_BO_{brk_ts.strftime('%Y%m%d')}", lv.price))
 
     sh, sl = _find_swings(m15_c, 2, 2)
     if bias == "BULLISH" and range_pos <= 0.62 and len(sh) >= 2 and len(sl) >= 1:
         if last_close > sh[-2][1] and float(recent["low"].min()) <= sh[-2][1] * 1.0015:
             ts_ref = sl[-1][2]
             day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
-            candidates.append((0.95, "BUY", "LBMST_CONTINUATION", float(sl[-1][1]), ts_ref, f"BOS_BUY_{sh[-2][1]:.2f}_{day_tag}"))
+            candidates.append((0.95, "BUY", "LBMST_CONTINUATION", float(sl[-1][1]), ts_ref, f"BOS_BUY_{sh[-2][1]:.2f}_{day_tag}", sh[-2][1]))
     if bias == "BEARISH" and range_pos >= 0.38 and len(sl) >= 2 and len(sh) >= 1:
         if last_close < sl[-2][1] and float(recent["high"].max()) >= sl[-2][1] * 0.9985:
             ts_ref = sh[-1][2]
             day_tag = ts_ref.strftime("%Y%m%d") if hasattr(ts_ref, "strftime") else str(ts_ref)[:10]
-            candidates.append((0.95, "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), ts_ref, f"BOS_SELL_{sl[-2][1]:.2f}_{day_tag}"))
+            candidates.append((0.95, "SELL", "LBMST_CONTINUATION", float(sh[-1][1]), ts_ref, f"BOS_SELL_{sl[-2][1]:.2f}_{day_tag}", sl[-2][1]))
 
     if not candidates:
-        return None, None, None, None, ""
+        return None, None, None, None, "", 0.0
 
     candidates.sort(key=lambda item: item[0], reverse=True)
-    _, best_dir, best_model, best_extreme, best_ts, best_dedup = candidates[0]
-    return best_dir, best_model, best_extreme, best_ts, best_dedup
+    _, best_dir, best_model, best_extreme, best_ts, best_dedup, best_lvl = candidates[0]
+    return best_dir, best_model, best_extreme, best_ts, best_dedup, best_lvl
 
 def _select_structural_sl(
     direction: str,
@@ -483,7 +459,7 @@ def _detect_m5_entry(
                         "BUY", mid, m15_sweep_extreme, local_lo, atr_now
                     )
                     if sl is not None:
-                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src}
+                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.2f}-{fvg_hi:.2f}"}
 
         elif direction == "SELL":
             internal_lo = float(prior_window["low"].min())
@@ -507,7 +483,7 @@ def _detect_m5_entry(
                         "SELL", mid, m15_sweep_extreme, local_hi, atr_now
                     )
                     if sl is not None:
-                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src}
+                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.2f}-{fvg_hi:.2f}"}
     return None
 
 
@@ -518,7 +494,7 @@ def _select_discrete_rr(
     min_rr: float,
     liq: dict[str, object],
 ) -> tuple[float, float]:
-    capped_max = max(2, min(int(round(float(min_rr or 2.0))), 5))
+    capped_max = max(2, min(int(math.floor(float(min_rr or 2.0) + 1e-9)), 5))
     allowed_tiers = list(range(2, capped_max + 1))
 
     if direction == "BUY":
@@ -555,7 +531,7 @@ def evaluate_xauusd_setup(
     bias, h4_state, h1_state, range_pos = _classify_market_bias(h4, h1)
     liq = _map_liquidity(h4, h1, m15)
 
-    direction, setup_model, sweep_lvl, sweep_ts, dedup_tag = _detect_m15_trigger(
+    direction, setup_model, sweep_lvl, sweep_ts, dedup_tag, liq_lvl = _detect_m15_trigger(
         m15, bias, range_pos, liq
     )
     if not direction or not setup_model or sweep_lvl is None:
@@ -583,15 +559,29 @@ def evaluate_xauusd_setup(
     rr_tier, take_profit = _select_discrete_rr(
         direction, entry, sl_distance, min_rr, liq
     )
+    m15_closed = _completed(m15)
+    last_closed_ts = str(m15_closed.index[-1]) if not m15_closed.empty else ""
+    sess_now = _active_ny_session(m15_closed.index[-1]) if not m15_closed.empty else "UNKNOWN"
+
     return {
         "signal": {
+            "symbol": "XAUUSD",
+            "strategy_module": "core.xau_usd",
             "direction": direction,
             "entry": entry,
+            "invalidation_price": round(sweep_lvl, 2),
             "sl": stop_loss,
             "tp": take_profit,
+            "risk_dist": sl_distance,
+            "reward_dist": round(abs(take_profit - entry), 2),
             "rr": rr_tier,
             "setup_model": setup_model,
+            "session": sess_now,
+            "liquidity_level": round(liq_lvl, 2),
             "sweep_time": str(dedup_tag),
+            "last_closed_candle_time": last_closed_ts,
+            "fvg_evidence": m5_setup.get("fvg_zone", ""),
+            "rationale": f"{setup_model} at {liq_lvl:.2f} confirmed on M5 FVG ({anchor_src})",
         },
         "stage": f"{setup_model} Ready ({anchor_src} SL ${sl_distance:.2f} | 1:{int(rr_tier)})",
         "h4": h4_state,
