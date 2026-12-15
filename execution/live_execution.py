@@ -68,7 +68,7 @@ class LiveExecutionVerifier:
         dep = self.ex._assets_by_id.get(self.ex.deposit_asset_id or -1, "")
         if dep == "USD":
             return 1.0
-        if self.ex._conv_bid and self.ex._conv_ask:
+        if self.ex._conv_bid and self._conv_ask:
             mid = (self.ex._conv_bid + self.ex._conv_ask) / 2.0
             if mid <= 0:
                 return None
@@ -340,6 +340,8 @@ class LiveExecutionVerifier:
             "entry": final_entry,
             "sl": final_sl,
             "tp": final_tp,
+            "open_iso": opened_iso,
+            "rr_ratio": logged_rr,
             "sl_tp_verified": sl_tp_check.get("verified", False),
             "sl_tp_repaired": sl_tp_check.get("repaired", False),
         }
@@ -445,4 +447,3 @@ def _cli_main() -> None:
 
 if __name__ == "__main__":
     _cli_main()
-
