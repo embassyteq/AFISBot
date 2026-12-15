@@ -44,44 +44,53 @@
 <hr class="divider" />
 
 <div id="sec-activity">
-  <h2 class="sec-title">📌 Active Trades &amp; Execution Notice</h2>
+  <div class="row-between" style="margin-bottom: 8px;">
+    <h2 class="sec-title" style="margin-bottom: 0;">📌 Active Trades &amp; Execution Notice</h2>
+    <span id="liveFeedBadge" class="tag-be" style="font-size: 11px;">● LIVE STREAM</span>
+  </div>
   <div class="card">
     <div class="muted" style="font-size: 12px; margin-bottom: 4px;">Bot Execution / Skip Status</div>
     <p style="font-size: 13px; line-height: 1.45;">{{ exec_notice }}</p>
   </div>
 
-  {% if open_trades %}
-  <div class="table-scroll">
-    <table class="bt-table">
-      <thead>
-        <tr>
-          <th>Pair</th>
-          <th>Side</th>
-          <th>Lots</th>
-          <th>Entry</th>
-          <th>SL</th>
-          <th>TP</th>
-          <th>R:R</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for ot in open_trades %}
-        <tr>
-          <td><strong>{{ ot.symbol }}</strong></td>
-          <td>{{ ot.direction }}</td>
-          <td>{{ ot.lots }}</td>
-          <td>{{ ot.entry_price }}</td>
-          <td>{{ ot.stop_loss }}</td>
-          <td>{{ ot.take_profit }}</td>
-          <td>{{ ot.rr_display }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+  <div id="liveOpenTradesContainer">
+    {% if open_trades %}
+    <div class="table-scroll">
+      <table class="bt-table">
+        <thead>
+          <tr>
+            <th>Pair</th>
+            <th>Side</th>
+            <th>Entry</th>
+            <th>Live</th>
+            <th>SL</th>
+            <th>TP</th>
+            <th>R:R</th>
+            <th>Live R</th>
+            <th>Trail</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ot in open_trades %}
+          <tr>
+            <td><strong>{{ ot.symbol }}</strong></td>
+            <td>{{ ot.direction }}</td>
+            <td>{{ ot.entry_price }}</td>
+            <td>-</td>
+            <td>{{ ot.stop_loss }}</td>
+            <td>{{ ot.take_profit }}</td>
+            <td>{{ ot.rr_display }}</td>
+            <td>0.00R</td>
+            <td class="tag-be">INITIAL</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted" style="font-size: 12.5px; margin-top: 6px;">No open trades currently active on your account.</p>
+    {% endif %}
   </div>
-  {% else %}
-  <p class="muted" style="font-size: 12.5px; margin-top: 6px;">No open trades currently active on your account.</p>
-  {% endif %}
 </div>
 
 <hr class="divider" />
@@ -124,7 +133,7 @@
     {% if ctrader_status == "CONNECTED" %}
       <div class="row-between" style="margin-bottom: 4px;">
         <span class="muted">Live Balance</span>
-        <strong>${{ "{:,.2f}".format(ctrader_equity) }}</strong>
+        <strong id="liveBalanceVal">${{ "{:,.2f}".format(ctrader_equity) }}</strong>
       </div>
       <div class="row-between" style="margin-bottom: 4px;">
         <span class="muted">Last Scan</span>
@@ -355,6 +364,60 @@
     var target = document.getElementById("sec-" + sec);
     if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+
+  var container = document.getElementById("liveOpenTradesContainer");
+  var badge = document.getElementById("liveFeedBadge");
+  var balEl = document.getElementById("liveBalanceVal");
+  if (!container || typeof EventSource === "undefined") return;
+
+  function esc(v) {
+    return String(v == null ? "-" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function renderTrades(rows) {
+    if (!rows || !rows.length) {
+      container.innerHTML = '<p class="muted" style="font-size: 12.5px; margin-top: 6px;">No open trades currently active on your account.</p>';
+      return;
+    }
+    var html = '<div class="table-scroll"><table class="bt-table"><thead><tr>' +
+      '<th>Pair</th><th>Side</th><th>Entry</th><th>Live</th><th>SL</th><th>TP</th><th>R:R</th><th>Live R</th><th>Trail</th>' +
+      '</tr></thead><tbody>';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var rCls = r.is_pos_r ? "tag-win" : (r.is_neg_r ? "tag-loss" : "");
+      html += '<tr>' +
+        '<td><strong>' + esc(r.symbol) + '</strong></td>' +
+        '<td>' + esc(r.direction) + '</td>' +
+        '<td>' + esc(r.entry) + '</td>' +
+        '<td><strong>' + esc(r.spot) + '</strong></td>' +
+        '<td>' + esc(r.sl) + '</td>' +
+        '<td>' + esc(r.tp) + '</td>' +
+        '<td>' + esc(r.rr) + '</td>' +
+        '<td class="' + rCls + '">' + esc(r.live_r) + '</td>' +
+        '<td class="' + esc(r.stage_cls) + '">' + esc(r.stage) + '</td>' +
+        '</tr>';
+    }
+    html += '</tbody></table></div>';
+    container.innerHTML = html;
+  }
+
+  var es = new EventSource("/api/live-trades-stream");
+  es.onopen = function () {
+    if (badge) { badge.textContent = "🟢 LIVE STREAM"; badge.className = "tag-win"; }
+  };
+  es.onmessage = function (ev) {
+    try {
+      var data = JSON.parse(ev.data);
+      renderTrades(data.open_trades || []);
+      if (balEl && typeof data.equity === "number" && data.equity > 0) {
+        balEl.textContent = "$" + data.equity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+    } catch (e) {}
+  };
+  es.onerror = function () {
+    if (badge) { badge.textContent = "🟡 RECONNECTING..."; badge.className = "tag-be"; }
+  };
 })();
 </script>
 {% endblock %}
