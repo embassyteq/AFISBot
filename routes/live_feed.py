@@ -242,7 +242,7 @@ async def stream_live_trades(request: Request, all: str = "0"):
                     cached_journal = await asyncio.to_thread(
                         _build_journal_rows, username, show_all
                     )
-                journal_ticks = (journal_ticks + 1) % 4
+                journal_ticks = (journal_ticks + 1) % 12
 
                 snapshot = _build_live_snapshot(username, cached_journal)
                 encoded = json.dumps(snapshot, separators=(",", ":"))
@@ -253,11 +253,11 @@ async def stream_live_trades(request: Request, all: str = "0"):
                     yield f"data: {encoded}\n\n"
                 else:
                     heartbeat_ticks += 1
-                    if heartbeat_ticks >= 10:
+                    if heartbeat_ticks >= 30:
                         heartbeat_ticks = 0
                         yield ": keepalive\n\n"
 
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(0.5)
         except asyncio.CancelledError:
             return
 
