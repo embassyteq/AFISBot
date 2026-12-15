@@ -18,38 +18,33 @@ from utils.time_zone import get_user_timezone
 router = APIRouter()
 
 
-def _compute_stage_and_r(
-    direction: str,
-    entry: float,
-    sl: float,
-    spot: float,
-    init_r: float,
-) -> tuple[float, str, str]:
-    risk_d = init_r if init_r > 0 else abs(entry - sl)
-    if risk_d <= 0 or entry <= 0:
-        return 0.0, "INITIAL", "tag-be"
-
-    if direction == "BUY":
-        live_r = (spot - entry) / risk_d if spot > 0 else 0.0
-        if sl >= entry + (0.45 * risk_d):
-            return round(live_r, 2), "+1.0R LOCK", "tag-win"
-        if sl >= entry:
-            return round(live_r, 2), "BE LOCKED", "tag-win"
-    else:
-        live_r = (entry - spot) / risk_d if spot > 0 else 0.0
-        if sl <= entry - (0.45 * risk_d):
-            return round(live_r, 2), "+1.0R LOCK", "tag-win"
-        if sl <= entry:
-            return round(live_r, 2), "BE LOCKED", "tag-win"
-
-    return round(live_r, 2), "INITIAL", "tag-be"
-
-
 def _format_price(symbol: str, val: float) -> str:
     if not val or val <= 0:
         return "-"
     decimals = 2 if symbol == "XAUUSD" else 5
     return f"{val:.{decimals}f}"
+
+
+def _calc_floating_pnl(
+    symbol: str,
+    direction: str,
+    entry: float,
+    spot: float,
+    vol_cents: int,
+    fallback_lots: float,
+    usd_to_acct: float,
+) -> float | None:
+    if entry <= 0 or spot <= 0:
+        return None
+    diff = (spot - entry) if direction == "BUY" else (entry - spot)
+    if vol_cents > 0:
+        units = vol_cents / 100.0
+    elif fallback_lots > 0:
+        contract = 100.0 if symbol == "XAUUSD" else 100000.0
+        units = fallback_lots * contract
+    else:
+        return None
+    return round(diff * units * usd_to_acct, 2)
 
 
 def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
@@ -83,10 +78,12 @@ def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
         )
         rows_out.append(
             {
+                "ticket": int(row.get("ticket") or 0),
                 "date_str": _extract_trade_date(row, user_zi),
                 "username": str(row.get("username") or "-"),
                 "symbol": str(row.get("symbol") or "-"),
                 "direction": str(row.get("direction") or "-"),
+                "lots": float(row.get("lots") or 0.0),
                 "entry_price": (
                     str(row.get("entry_price"))
                     if row.get("entry_price") is not None
@@ -122,6 +119,12 @@ def _build_live_snapshot(
         with runner._pool_lock:
             ex = runner.executors.get(username)
 
+    lots_by_ticket = {
+        int(r.get("ticket") or 0): float(r.get("lots") or 0.0)
+        for r in journal_rows
+        if int(r.get("ticket") or 0) > 0
+    }
+
     if ex is not None:
         with ex._lock:
             raw_positions = [dict(p) for p in ex.open_positions]
@@ -130,6 +133,7 @@ def _build_live_snapshot(
             init_risks = dict(ex._initial_risk_by_pos)
             equity = round(float(ex.equity or 0.0), 2)
             connected = bool(ex.account_authed and ex.authenticated)
+            usd_rate = float(ex._usd_to_account_rate() or 1.0)
 
         live_rows: List[Dict[str, Any]] = []
         for p in raw_positions:
@@ -139,6 +143,7 @@ def _build_live_snapshot(
             sl = float(p.get("sl") or 0.0)
             tp = float(p.get("tp") or 0.0)
             ticket = int(p.get("ticket") or 0)
+            vol_cents = int(p.get("volume") or 0)
             spot = (
                 float(bids.get(sym) or 0.0)
                 if direction == "BUY"
@@ -150,24 +155,33 @@ def _build_live_snapshot(
                 if init_r > 0 and tp > 0
                 else 0.0
             )
-            live_r, stage_lbl, stage_cls = _compute_stage_and_r(
-                direction, entry, sl, spot, init_r
+            pnl_val = _calc_floating_pnl(
+                symbol=sym,
+                direction=direction,
+                entry=entry,
+                spot=spot,
+                vol_cents=vol_cents,
+                fallback_lots=lots_by_ticket.get(ticket, 0.0),
+                usd_to_acct=usd_rate,
             )
+            if pnl_val is None:
+                pnl_fmt = "$0.00"
+                pnl_cls = ""
+            else:
+                pnl_fmt = f"${pnl_val:+,.2f}"
+                pnl_cls = "tag-win" if pnl_val > 0 else ("tag-loss" if pnl_val < 0 else "")
+
             live_rows.append(
                 {
                     "ticket": ticket,
                     "symbol": sym,
                     "direction": direction,
                     "entry": _format_price(sym, entry),
-                    "spot": _format_price(sym, spot),
                     "sl": _format_price(sym, sl),
                     "tp": _format_price(sym, tp),
                     "rr": f"1:{rr_val:g}" if rr_val > 0 else "-",
-                    "live_r": f"{live_r:+.2f}R" if spot > 0 else "0.00R",
-                    "is_pos_r": live_r > 0,
-                    "is_neg_r": live_r < 0,
-                    "stage": stage_lbl,
-                    "stage_cls": stage_cls,
+                    "pnl_fmt": pnl_fmt,
+                    "pnl_cls": pnl_cls,
                 }
             )
         return {
@@ -184,19 +198,15 @@ def _build_live_snapshot(
             continue
         fallback_rows.append(
             {
-                "ticket": 0,
+                "ticket": int(row.get("ticket") or 0),
                 "symbol": row["symbol"],
                 "direction": row["direction"],
                 "entry": row["entry_price"],
-                "spot": "-",
                 "sl": row["stop_loss"],
                 "tp": row["take_profit"],
                 "rr": row["rr_display"],
-                "live_r": "SYNCING",
-                "is_pos_r": False,
-                "is_neg_r": False,
-                "stage": "ACTIVE",
-                "stage_cls": "tag-be",
+                "pnl_fmt": row["pnl_fmt"] if row["pnl_fmt"] != "-" else "$0.00",
+                "pnl_cls": "tag-win" if row["is_win"] else ("tag-loss" if row["is_loss"] else ""),
             }
         )
     return {
