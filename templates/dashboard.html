@@ -45,12 +45,8 @@
 
 <div id="sec-activity">
   <div class="row-between" style="margin-bottom: 8px;">
-    <h2 class="sec-title" style="margin-bottom: 0;">📌 Active Trades &amp; Execution Notice</h2>
+    <h2 class="sec-title" style="margin-bottom: 0;">📍 Active Trades</h2>
     <span id="liveFeedBadge" class="tag-be" style="font-size: 11px;">● LIVE STREAM</span>
-  </div>
-  <div class="card">
-    <div class="muted" style="font-size: 12px; margin-bottom: 4px;">Bot Execution / Skip Status</div>
-    <p style="font-size: 13px; line-height: 1.45;">{{ exec_notice }}</p>
   </div>
 
   <div id="liveOpenTradesContainer">
@@ -254,46 +250,48 @@
 </a>
 {% endif %}
 
-{% if trades %}
-<div class="table-scroll">
-  <table class="bt-table">
-    <thead>
-      <tr>
-        <th>Date</th>
-        {% if user.is_owner %}<th>Account</th>{% endif %}
-        <th>Pair</th>
-        <th>Side</th>
-        <th>Entry</th>
-        <th>SL</th>
-        <th>TP</th>
-        <th>R:R</th>
-        <th>AI Shadow</th>
-        <th>Result</th>
-        <th>P&amp;L</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for t in trades %}
-      <tr>
-        <td>{{ t.date_str }}</td>
-        {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
-        <td><strong>{{ t.symbol }}</strong></td>
-        <td>{{ t.direction }}</td>
-        <td>{{ t.entry_price }}</td>
-        <td>{{ t.stop_loss }}</td>
-        <td>{{ t.take_profit }}</td>
-        <td>{{ t.rr_display }}</td>
-        <td>{{ t.ai_str }}</td>
-        <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
-        <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<div id="liveJournalContainer">
+  {% if trades %}
+  <div class="table-scroll">
+    <table class="bt-table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          {% if user.is_owner %}<th>Account</th>{% endif %}
+          <th>Pair</th>
+          <th>Side</th>
+          <th>Entry</th>
+          <th>SL</th>
+          <th>TP</th>
+          <th>R:R</th>
+          <th>AI Shadow</th>
+          <th>Result</th>
+          <th>P&amp;L</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in trades %}
+        <tr>
+          <td>{{ t.date_str }}</td>
+          {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
+          <td><strong>{{ t.symbol }}</strong></td>
+          <td>{{ t.direction }}</td>
+          <td>{{ t.entry_price }}</td>
+          <td>{{ t.stop_loss }}</td>
+          <td>{{ t.take_profit }}</td>
+          <td>{{ t.rr_display }}</td>
+          <td>{{ t.ai_str }}</td>
+          <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
+          <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>
+  {% endif %}
 </div>
-{% else %}
-<div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>
-{% endif %}
 
 <hr class="divider" />
 
@@ -366,8 +364,11 @@
   }
 
   var container = document.getElementById("liveOpenTradesContainer");
+  var journalEl = document.getElementById("liveJournalContainer");
   var badge = document.getElementById("liveFeedBadge");
   var balEl = document.getElementById("liveBalanceVal");
+  var isOwner = {{ "true" if user.is_owner else "false" }};
+  var showAll = "{{ '1' if show_all else '0' }}";
   if (!container || typeof EventSource === "undefined") return;
 
   function esc(v) {
@@ -402,7 +403,36 @@
     container.innerHTML = html;
   }
 
-  var es = new EventSource("/api/live-trades-stream");
+  function renderJournal(rows) {
+    if (!journalEl) return;
+    if (!rows || !rows.length) {
+      journalEl.innerHTML = '<div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>';
+      return;
+    }
+    var html = '<div class="table-scroll"><table class="bt-table"><thead><tr><th>Date</th>' +
+      (isOwner ? '<th>Account</th>' : '') +
+      '<th>Pair</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>AI Shadow</th><th>Result</th><th>P&amp;L</th>' +
+      '</tr></thead><tbody>';
+    for (var i = 0; i < rows.length; i++) {
+      var t = rows[i];
+      var tagCls = t.is_win ? "tag-win" : (t.is_loss ? "tag-loss" : "tag-be");
+      html += '<tr><td>' + esc(t.date_str) + '</td>' +
+        (isOwner ? '<td>' + esc(t.username) + '</td>' : '') +
+        '<td><strong>' + esc(t.symbol) + '</strong></td>' +
+        '<td>' + esc(t.direction) + '</td>' +
+        '<td>' + esc(t.entry_price) + '</td>' +
+        '<td>' + esc(t.stop_loss) + '</td>' +
+        '<td>' + esc(t.take_profit) + '</td>' +
+        '<td>' + esc(t.rr_display) + '</td>' +
+        '<td>' + esc(t.ai_str) + '</td>' +
+        '<td class="' + tagCls + '">' + esc(t.status) + '</td>' +
+        '<td class="' + tagCls + '">' + esc(t.pnl_fmt) + '</td></tr>';
+    }
+    html += '</tbody></table></div>';
+    journalEl.innerHTML = html;
+  }
+
+  var es = new EventSource("/api/live-trades-stream?all=" + encodeURIComponent(showAll));
   es.onopen = function () {
     if (badge) { badge.textContent = "🟢 LIVE STREAM"; badge.className = "tag-win"; }
   };
@@ -410,6 +440,7 @@
     try {
       var data = JSON.parse(ev.data);
       renderTrades(data.open_trades || []);
+      if (Array.isArray(data.journal_trades)) renderJournal(data.journal_trades);
       if (balEl && typeof data.equity === "number" && data.equity > 0) {
         balEl.textContent = "$" + data.equity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       }
