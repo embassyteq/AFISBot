@@ -12,6 +12,7 @@ from core.alms_engine import compute_indicators
 
 AI_MEMORY_USER = "__AI_SCAN_MEMORY__"
 
+
 class AFISShadowClassifier:
     """
     Self-Learning AI Setup Evaluator (Random Forest + Gradient Boosting + Logistic Regression).
@@ -297,10 +298,16 @@ class AFISShadowClassifier:
         bar_time: datetime | None = None,
         sl: float = 0.0,
         tp: float = 0.0,
+        is_backtest: bool = False,
     ) -> tuple[bool, str]:
         sym = symbol.upper().strip()
         side = direction.upper().strip()
-        if sl > 0 and tp > 0 and self._setup_sig(sym, side, sl, tp) in self.blocked_setups:
+        if (
+            not is_backtest
+            and sl > 0
+            and tp > 0
+            and self._setup_sig(sym, side, sl, tp) in self.blocked_setups
+        ):
             return False, "AI Loss-Guard blocked (exact setup previously resulted in SL)"
 
         rr_tier = max(2, min(5, int(round(float(rr_ratio or 2.0)))))
