@@ -774,6 +774,7 @@ class CTraderOpenAPIExecutor:
                         else "SELL"
                     )
                     open_ms = int(getattr(p.tradeData, "openTimestamp", 0) or 0)
+                    vol_cents = int(getattr(p.tradeData, "volume", 0) or 0)
                     entry_px = float(getattr(p, "price", 0.0))
                     sl_px = float(getattr(p, "stopLoss", 0.0))
                     if pid not in self._initial_risk_by_pos and entry_px > 0 and sl_px > 0:
@@ -785,6 +786,7 @@ class CTraderOpenAPIExecutor:
                             "ticket": pid,
                             "symbol": sym,
                             "direction": side,
+                            "volume": vol_cents,
                             "entry": entry_px,
                             "sl": sl_px,
                             "tp": float(getattr(p, "takeProfit", 0.0)),
