@@ -2,11 +2,13 @@ import pandas as pd
 import numpy as np
 from dataclasses import dataclass
 
+
 @dataclass
 class LiquidityPool:
     level: float
     pool_type: str
     timestamp: pd.Timestamp
+
 
 @dataclass
 class FVGZone:
@@ -15,6 +17,7 @@ class FVGZone:
     bottom: float
     midpoint: float
     created_at: pd.Timestamp
+
 
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data = df.copy()
@@ -37,6 +40,7 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data["ema_50_slope"] = (data["ema_50"] - data["ema_50"].shift(5)) / data["atr_14"]
     return data
 
+
 def classify_regime(df: pd.DataFrame) -> str:
     if len(df) < 205:
         return "INSUFFICIENT_DATA"
@@ -52,6 +56,7 @@ def classify_regime(df: pd.DataFrame) -> str:
     if latest["close"] < latest["ema_50"] < latest["ema_200"] and latest["ema_50_slope"] < -0.08:
         return "BEARISH"
     return "RANGING"
+
 
 def find_swings(df: pd.DataFrame, lookback: int = 4):
     highs, lows = [], []
@@ -81,6 +86,7 @@ def evaluate_alms_setup(
         return evaluate_xauusd_setup(m5, m15, h1, h4, min_rr=min_rr)
     return evaluate_gbpusd_setup(m5, m15, h1, h4, min_rr=min_rr)
 
+
 def run_mobile_backtest(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -105,7 +111,6 @@ def run_mobile_backtest(
     trades = []
     open_trades = []
     taken_sweeps = set()
-    local_losses: dict = {}
 
     current_day = None
     day_start_bal = start_bal
@@ -163,12 +168,6 @@ def run_mobile_backtest(
                 else:
                     pnl = -tr["risk_amt"]
                     res_lbl = "SL"
-                b_key = f"{symbol}|{tr['direction']}|1:{int(tr['rr'])}"
-                st = local_losses.setdefault(b_key, {"w": 0, "l": 0})
-                if res_lbl == "TP":
-                    st["w"] += 1
-                elif res_lbl == "SL":
-                    st["l"] += 1
                 balance += pnl
                 tr["exit_time"] = ts
                 tr["result"] = res_lbl
@@ -206,18 +205,18 @@ def run_mobile_backtest(
             if sweep_key in taken_sweeps:
                 continue
 
-            b_key = f"{symbol}|{sig['direction']}|1:{int(sig['rr'])}"
-            st_hist = local_losses.get(b_key, {"w": 0, "l": 0})
-            tot_b = st_hist["w"] + st_hist["l"]
-            if tot_b >= 2 and (st_hist["l"] / tot_b) >= 0.50:
-                continue
-
             if ai_classifier is not None:
                 bar_dt = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else None
                 sc = ai_classifier.score_setup(m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt)
                 ok_ai, _ = ai_classifier.evaluate_trade_filter(
-                    symbol, sig["direction"], sig["rr"], sc["ai_win_prob"],
-                    bar_time=bar_dt, sl=sig["sl"], tp=sig["tp"],
+                    symbol,
+                    sig["direction"],
+                    sig["rr"],
+                    sc["ai_win_prob"],
+                    bar_time=bar_dt,
+                    sl=sig["sl"],
+                    tp=sig["tp"],
+                    is_backtest=True,
                 )
                 if not ok_ai:
                     continue
