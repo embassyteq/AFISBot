@@ -174,7 +174,6 @@ class AFISShadowClassifier:
         }
 
     def _fit_from_records(self, rows: list[dict]) -> None:
-        # Sort chronologically so walk-forward validation is strictly causal
         sorted_rows = sorted(
             rows,
             key=lambda r: str(r.get("created_at") or r.get("entry_time") or ""),
@@ -218,7 +217,7 @@ class AFISShadowClassifier:
                     dt_ref = datetime.fromisoformat(c_at.replace("Z", "+00:00"))
                 except Exception:
                     pass
-            sess_name, sess_score = self._session_info(dt_ref)
+            sess_name, _ = self._session_info(dt_ref)
 
             for key in (
                 f"{sym}|{side}|1:{rr_tier}",
@@ -268,7 +267,6 @@ class AFISShadowClassifier:
             X_arr = np.array(X_list, dtype=float)
             y_arr = np.array(y_list, dtype=int)
 
-            # Chronological 80/20 walk-forward validation with automatic rollback guard
             split_idx = max(8, int(n_samp * 0.8))
             candidate_models = self._build_ensemble()
             if split_idx < n_samp - 2 and len(set(y_arr[:split_idx])) >= 2:
@@ -495,7 +493,12 @@ class AFISShadowClassifier:
         sym = self._norm_sym(symbol)
         side = direction.upper().strip()
 
-        if sl > 0 and tp > 0 and self._setup_sig(sym, side, sl, tp) in self.blocked_setups:
+        if (
+            not is_backtest
+            and sl > 0
+            and tp > 0
+            and self._setup_sig(sym, side, sl, tp) in self.blocked_setups
+        ):
             return False, "AI Loss-Guard blocked (exact setup previously resulted in SL)"
 
         penalty, sim_reason = self._losing_pattern_penalty(sym, features)
@@ -517,4 +520,3 @@ class AFISShadowClassifier:
             return False, f"AI Loss-Guard blocked (adjusted win prob {adj_prob:.1f}% < 48.0%{extra})"
 
         return True, (sim_reason if sim_reason else "OK (Verified by AI evidence)")
-
