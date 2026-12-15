@@ -1,3 +1,4 @@
+
 import os
 import sys
 import time
@@ -11,6 +12,7 @@ import yfinance as yf
 from core.alms_engine import evaluate_alms_setup
 from ai.setup_classifier import AFISShadowClassifier
 from execution.multi_user_runner import MultiUserCTraderRunner
+from execution.runner_registry import register_runner
 from execution.worker_sharding import WorkerShardCoordinator
 from data.cloud_sync import AFISCloudSync
 from utils.telegram_alert import send_telegram_signal
@@ -62,6 +64,7 @@ def _send_closed_trade_telegram(
     except Exception as e:
         logging.warning("Closed trade Telegram alert warning [%s]: %s", username, e)
 
+
 def scan_public_market_signals(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
@@ -73,6 +76,7 @@ def scan_public_market_signals(
     (as Account: AFISBot), and returns qualified setups so all worker shards
     can execute them on active cTrader accounts without feed-mismatch misses.
     """
+
     qualified_signals: dict = {}
     recipients = (
         shard.fetch_paginated_telegram_recipients(cloud)
@@ -163,7 +167,6 @@ def scan_public_market_signals(
 
     return qualified_signals
 
-
 def sync_closed_ctrader_trades(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
@@ -214,11 +217,13 @@ def sync_closed_ctrader_trades(
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
 
+
 def run_ctrader_cloud_loop():
     cloud = AFISCloudSync()
     ai_shadow = AFISShadowClassifier()
     shard = WorkerShardCoordinator()
     runner = MultiUserCTraderRunner()
+    register_runner(runner)
     telegram_sent_cache = {}
     admin_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
