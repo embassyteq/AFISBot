@@ -16,7 +16,7 @@ class AFISShadowClassifier:
     """
     Self-Learning AI Setup Evaluator (Random Forest + Gradient Boosting + Logistic Regression).
     Persists deduplicated scanner & live trade lessons in Supabase (afis_trades) and blocks
-    both losing clusters (>= 50% loss rate) and specific historical losing setups.
+    both toxic clusters (>= 60% loss rate) and specific historical losing setups.
     """
     _SHARED_SCAN_MEMORY: dict[str, dict] = {}
 
@@ -153,7 +153,7 @@ class AFISShadowClassifier:
             total = st["wins"] + st["losses"]
             loss_rate = st["losses"] / total if total > 0 else 0.0
             self.loss_bucket_rates[k] = (total, round(loss_rate * 100.0, 1))
-            if total >= 2 and loss_rate >= 0.50:
+            if total >= 3 and loss_rate >= 0.60:
                 worst_reasons.append(f"{k} ({round(loss_rate * 100)}% loss)")
 
         if hist_X and self._base_X is not None and self._base_y is not None:
@@ -310,7 +310,7 @@ class AFISShadowClassifier:
 
         for key in (f"{sym}|{side}|1:{rr_tier}", f"{sym}|{side}|{sess_name}"):
             total, loss_pct = self.loss_bucket_rates.get(key, (0, 0.0))
-            if total >= 2 and loss_pct >= 50.0:
+            if total >= 3 and loss_pct >= 60.0:
                 return False, f"AI Loss-Guard blocked ({key} has {loss_pct:.0f}% historical loss rate)"
 
         if ai_win_prob < 52.0:
