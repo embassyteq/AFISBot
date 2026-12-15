@@ -117,7 +117,7 @@ def run_mobile_backtest(
     daily_trades_taken = 0
     daily_locked = False
 
-    for i in range(210, len(m15), 6):
+    for i in range(210, len(m15), 2):
         ts = m15.index[i]
         bar = m15.iloc[i]
         bar_day = ts.date() if hasattr(ts, "date") else pd.Timestamp(ts).date()
@@ -195,13 +195,12 @@ def run_mobile_backtest(
         h1_win = h1.loc[:ts].tail(220)
         h4_win = h4.loc[:ts].tail(220)
         res = evaluate_alms_setup(
-            m5.loc[:ts].tail(60), m15_win, h1_win, h4_win, min_rr, symbol=symbol
+            m5.loc[:ts].tail(70), m15_win, h1_win, h4_win, min_rr, symbol=symbol
         )
         if res["signal"]:
             sig = res["signal"]
             raw_sweep = str(sig.get("sweep_time") or "")
-            base_sweep = raw_sweep.rsplit("_", 1)[0] if "_" in raw_sweep else raw_sweep
-            sweep_key = (base_sweep, sig["direction"], i // 48)
+            sweep_key = (raw_sweep, sig["direction"], bar_day)
             if sweep_key in taken_sweeps:
                 continue
 
@@ -230,6 +229,7 @@ def run_mobile_backtest(
                 "sl": sig["sl"],
                 "tp": sig["tp"],
                 "rr": sig["rr"],
+                "setup_model": sig.get("setup_model", ""),
                 "risk_dist": abs(sig["entry"] - sig["sl"]),
                 "be_moved": False,
                 "trailed": False,
