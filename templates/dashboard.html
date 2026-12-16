@@ -80,6 +80,7 @@
     {% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
     {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
   {% endif %}
+  <p class="muted" style="margin-bottom: 10px;">⚙️ Configure / Edit Risk &amp; Execution</p>
   <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Configure Settings</button>
   <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
 </div>
@@ -92,7 +93,7 @@
     {% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
     {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
   {% endif %}
-  <p class="muted" style="margin-bottom: 10px;">⚙️ Configure / Edit cTrader Account Credentials</p>
+  <p class="muted" style="margin-bottom: 10px;">⚙️ Configure / Edit cTrader Credentials</p>
   <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Configure Settings</button>
   <p class="muted">Account: <strong id="liveBrokerAccId">{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong id="liveBrokerMode">{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
   <div class="card" style="margin-top: 10px;">
@@ -273,7 +274,7 @@
 <div class="modal-backdrop" id="riskModal">
   <div class="modal-box">
     <div class="row-between" style="margin-bottom: 12px;">
-      <strong>⚙️ Configure Execution Settings</strong>
+      <strong>⚙️ Configure Settings</strong>
       <button type="button" class="icon-btn" onclick="document.getElementById('riskModal').classList.remove('open');">✕</button>
     </div>
     <form method="post" action="/dashboard/risk">
@@ -292,7 +293,7 @@
       <label class="field-label">Daily Loss Limit [%] [100% Max]</label>
       <input type="number" step="0.5" name="daily_loss_limit_pct" value="{{ cfg.daily_loss_limit_pct }}" required />
 
-      <button type="submit" class="btn-primary">💾 Save Execution Settings</button>
+      <button type="submit" class="btn-primary">💾 Save Settings</button>
     </form>
   </div>
 </div>
@@ -300,7 +301,7 @@
 <div class="modal-backdrop" id="brokerModal">
   <div class="modal-box">
     <div class="row-between" style="margin-bottom: 12px;">
-      <strong>🔗 Configure Broker Settings</strong>
+      <strong>🔗 Configure Settings</strong>
       <button type="button" class="icon-btn" onclick="document.getElementById('brokerModal').classList.remove('open');">✕</button>
     </div>
     <form method="post" action="/dashboard/broker">
@@ -325,7 +326,7 @@
         <option value="1" {% if profile.ctrader_is_live %}selected{% endif %}>Live Account</option>
       </select>
 
-      <button type="submit" class="btn-primary">💾 Save Broker Connection</button>
+      <button type="submit" class="btn-primary">💾 Save Settings</button>
     </form>
   </div>
 </div>
@@ -340,4 +341,3 @@
 })();
 </script>
 {% endblock %}
-
