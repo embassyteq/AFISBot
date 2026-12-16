@@ -5,37 +5,42 @@
 {% block content %}
 
 <div id="sec-cluster">
-  <h2 class="sec-title">🖥️ Live Cluster Monitor</h2>
+  <div class="row-between" style="margin-bottom: 8px;">
+    <h2 class="sec-title" style="margin-bottom: 0;">🖥️ Live Cluster Monitor</h2>
+    <span id="adminStreamBadge" class="tag-be" style="font-size: 11px;">● LIVE</span>
+  </div>
   <div class="copy-card" style="flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 12px;">
     <div class="row-between">
       <span class="muted">Active Railway Shards</span>
-      <strong>{{ "🟢 " ~ cluster.shard_count ~ " Online" if cluster.shard_count > 0 else "🔴 0 Online" }}</strong>
+      <strong id="admShardCount">{{ "🟢 " ~ cluster.shard_count ~ " Online" if cluster.shard_count > 0 else "🔴 0 Online" }}</strong>
     </div>
     <div class="row-between">
       <span class="muted">Connected Terminals</span>
-      <strong>{{ cluster.connected_count }} ({{ cluster.live_count }} Live · {{ cluster.demo_count }} Demo)</strong>
+      <strong id="admConnCount">{{ cluster.connected_count }} ({{ cluster.live_count }} Live · {{ cluster.demo_count }} Demo)</strong>
     </div>
     <div class="row-between">
       <span class="muted">Total System Equity</span>
-      <strong style="color: #4ade80;">${{ "{:,.2f}".format(cluster.total_equity) }}</strong>
+      <strong id="admTotalEq" style="color: #4ade80;">${{ "{:,.2f}".format(cluster.total_equity) }}</strong>
     </div>
-    {% if cluster.shards %}
-    <hr class="divider" style="margin: 4px 0;" />
-    {% for s in cluster.shards %}
-    <div class="row-between" style="font-size: 12.5px;">
-      <span class="muted">Shard {{ s.index }}/{{ cluster.shard_count }} (<code>{{ s.worker_id[-12:] }}</code>)</span>
-      <span>{{ s.accounts }} acct{{ "" if s.accounts == 1 else "s" }} · {{ s.age_s }}s ago</span>
+    <div id="admShardList">
+      {% if cluster.shards %}
+      <hr class="divider" style="margin: 4px 0;" />
+      {% for s in cluster.shards %}
+      <div class="row-between" style="font-size: 12.5px;">
+        <span class="muted">Shard {{ s.index }}/{{ cluster.shard_count }} (<code>{{ s.worker_id[-12:] }}</code>)</span>
+        <span>{{ s.accounts }} acct{{ "" if s.accounts == 1 else "s" }} · {{ s.age_s }}s ago</span>
+      </div>
+      {% endfor %}
+      {% endif %}
     </div>
-    {% endfor %}
-    {% endif %}
   </div>
 </div>
 
 <hr class="divider" />
 
 <div class="grid-2">
-  <a href="/admin/pending" class="btn-secondary">⏲️ Pending [{{ pending|length }}]</a>
-  <a href="/admin/users" class="btn-secondary">👥 Licensed [{{ users|length }}]</a>
+  <a href="/admin/pending" id="admPendingBtn" class="btn-secondary">⏲️ Pending [{{ pending|length }}]</a>
+  <a href="/admin/users" id="admLicensedBtn" class="btn-secondary">👥 Licensed [{{ users|length }}]</a>
 </div>
 
 <hr class="divider" />
@@ -216,6 +221,7 @@ function submitCreateUser() {
   if (!u || !e) { alert("Username and Email are required."); return; }
   openPinModal("create_user_manual", {username: u, email: e, days: d, send_mail: document.getElementById("createSendMail").checked});
 }
+
 function submitAdjustDays() {
   var u = document.getElementById("adjUser").value;
   var m = document.getElementById("adjMode").value;
@@ -239,6 +245,64 @@ function submitDeleteUser() {
     var target = document.getElementById("sec-" + sec);
     if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+
+  if (typeof EventSource === "undefined") return;
+  var badge = document.getElementById("adminStreamBadge");
+  var shEl = document.getElementById("admShardCount");
+  var cnEl = document.getElementById("admConnCount");
+  var eqEl = document.getElementById("admTotalEq");
+  var listEl = document.getElementById("admShardList");
+  var pendBtn = document.getElementById("admPendingBtn");
+  var licBtn = document.getElementById("admLicensedBtn");
+
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  var es = new EventSource("/api/admin-live-stream");
+  es.onopen = function () {
+    if (badge) { badge.textContent = "🟢 LIVE"; badge.className = "tag-win"; }
+  };
+  es.onmessage = function (ev) {
+    try {
+      var d = JSON.parse(ev.data);
+      if (shEl && typeof d.shard_count === "number") {
+        shEl.textContent = d.shard_count > 0 ? ("🟢 " + d.shard_count + " Online") : "🔴 0 Online";
+      }
+      if (cnEl && typeof d.connected_count === "number") {
+        cnEl.textContent = d.connected_count + " (" + d.live_count + " Live · " + d.demo_count + " Demo)";
+      }
+      if (eqEl && typeof d.total_equity === "number") {
+        eqEl.textContent = "$" + d.total_equity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      if (pendBtn && typeof d.pending_count === "number") {
+        pendBtn.textContent = "⏲️ Pending [" + d.pending_count + "]";
+      }
+      if (licBtn && typeof d.licensed_count === "number") {
+        licBtn.textContent = "👥 Licensed [" + d.licensed_count + "]";
+      }
+      if (listEl && Array.isArray(d.shards)) {
+        if (!d.shards.length) {
+          listEl.innerHTML = "";
+        } else {
+          var h = '<hr class="divider" style="margin: 4px 0;" />';
+          for (var i = 0; i < d.shards.length; i++) {
+            var s = d.shards[i];
+            var tail = String(s.worker_id || "").slice(-12);
+            var unit = s.accounts === 1 ? "acct" : "accts";
+            h += '<div class="row-between" style="font-size: 12.5px;">' +
+              '<span class="muted">Shard ' + esc(s.index) + '/' + esc(d.shard_count) + ' (<code>' + esc(tail) + '</code>)</span>' +
+              '<span>' + esc(s.accounts) + ' ' + unit + ' · ' + esc(s.age_s) + 's ago</span>' +
+              '</div>';
+          }
+          listEl.innerHTML = h;
+        }
+      }
+    } catch (e) {}
+  };
+  es.onerror = function () {
+    if (badge) { badge.textContent = "🟡 RECONNECTING"; badge.className = "tag-be"; }
+  };
 })();
 </script>
 {% endblock %}
