@@ -441,17 +441,48 @@
   {% include "partials/chat_widget.html" %}
   <script>
   (function () {
-    if (typeof EventSource === "undefined") return;
-    if (document.getElementById("liveWinRateVal")) return;
-    var metricEl = document.querySelector(".metric-value");
-    if (!metricEl) return;
-    var pubEs = new EventSource("/api/public-live-stream");
-    pubEs.onmessage = function (ev) {
-      try {
-        var d = JSON.parse(ev.data);
-        if (d && d.win_rate_label) metricEl.textContent = d.win_rate_label;
-      } catch (e) {}
-    };
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/static/sw.js").catch(function () {});
+    }
+
+    var wakeLock = null;
+    function requestWake() {
+      if ("wakeLock" in navigator && document.visibilityState === "visible") {
+        navigator.wakeLock.request("screen").then(function (wl) {
+          wakeLock = wl;
+        }).catch(function () {});
+      }
+    }
+    requestWake();
+
+    var pubEs = null;
+    function connectPublicStream() {
+      if (typeof EventSource === "undefined") return;
+      if (document.getElementById("liveWinRateVal")) return;
+      var metricEl = document.querySelector(".metric-value");
+      if (!metricEl) return;
+      if (pubEs) { try { pubEs.close(); } catch (e) {} }
+      pubEs = new EventSource("/api/public-live-stream");
+      pubEs.onmessage = function (ev) {
+        try {
+          var d = JSON.parse(ev.data);
+          if (d && d.win_rate_label) metricEl.textContent = d.win_rate_label;
+        } catch (e) {}
+      };
+    }
+    connectPublicStream();
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") {
+        requestWake();
+        connectPublicStream();
+      }
+    });
+    window.addEventListener("pageshow", function () {
+      requestWake();
+      connectPublicStream();
+    });
+    window.addEventListener("online", connectPublicStream);
   })();
   </script>
 </body>
