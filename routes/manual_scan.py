@@ -123,6 +123,7 @@ def _scan_single_pair_sync(
         "bt_wr": wr,
         "bt_rows": bt_rows,
     }
+
     qual = None
     if ev.get("signal"):
         s = ev["signal"]
