@@ -361,6 +361,18 @@ def _build_admin_cluster_snapshot() -> Dict[str, Any]:
         "licensed_count": licensed_count,
     }
 
+@router.get("/api/live-snapshot")
+async def get_live_snapshot_once(request: Request, all: str = "0"):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    username = str(user["username"])
+    is_own = bool(user.get("is_owner", False))
+    show_all = is_own and (all == "1")
+    meta = await asyncio.to_thread(_build_cloud_meta, username, show_all)
+    snap = _build_live_snapshot(username, meta)
+    return JSONResponse(snap, headers={"Cache-Control": "no-store"})
+
 @router.get("/api/public-live-stream")
 async def stream_public_live(request: Request):
     async def event_generator():
