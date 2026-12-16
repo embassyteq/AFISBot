@@ -49,7 +49,7 @@
     <span id="liveFeedBadge" class="tag-be" style="font-size: 11px;">● LIVE</span>
   </div>
 
-  <div id="liveOpenTradesContainer">
+  <div id="liveOpenTradesContainer" data-owner="{{ '1' if user.is_owner else '0' }}" data-show-all="{{ '1' if show_all else '0' }}">
     {% if open_trades %}
       {% for ot in open_trades %}
       <div class="card" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; margin-bottom: 8px;">
@@ -337,138 +337,6 @@
     var target = document.getElementById("sec-" + sec);
     if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
   }
-
-  var container = document.getElementById("liveOpenTradesContainer");
-  var journalEl = document.getElementById("liveJournalContainer");
-  var badge = document.getElementById("liveFeedBadge");
-  var balEl = document.getElementById("liveBalanceVal");
-  var wrEl = document.getElementById("liveWinRateVal");
-  var engEl = document.getElementById("liveEngineBanner");
-  var dbEl = document.getElementById("liveDbStatus");
-  var riskEl = document.getElementById("liveRiskSummary");
-  var accEl = document.getElementById("liveBrokerAccId");
-  var modeEl = document.getElementById("liveBrokerMode");
-  var stBadge = document.getElementById("liveBrokerStatusBadge");
-  var scanEl = document.getElementById("liveLastScanVal");
-  var renewEl = document.getElementById("liveAutoRenewVal");
-  var msgEl = document.getElementById("liveBrokerMsg");
-  var isOwner = {{ "true" if user.is_owner else "false" }};
-  var showAll = "{{ '1' if show_all else '0' }}";
-  if (!container || typeof EventSource === "undefined") return;
-
-  function esc(v) {
-    return String(v == null ? "-" : v)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
-
-  function renderTrades(rows) {
-    if (!rows || !rows.length) {
-      container.innerHTML = '<p class="muted" style="font-size: 12.5px; margin-top: 6px;">No open trades currently active on your account.</p>';
-      return;
-    }
-    var html = "";
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      var dirCls = r.direction === "BUY" ? "tag-win" : "tag-loss";
-      html += '<div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;margin-bottom:8px;">' +
-        '<div>' +
-          '<div style="font-size:14px;font-weight:700;">' +
-            esc(r.symbol) + ' | <span class="' + dirCls + '">' + esc(r.direction) + '</span> | ' + esc(r.rr) +
-          '</div>' +
-          '<div class="muted" style="font-size:12px;margin-top:3px;">' +
-            esc(r.entry) + ' | ' + esc(r.sl) + ' | ' + esc(r.tp) +
-          '</div>' +
-        '</div>' +
-        '<div class="' + esc(r.pnl_cls) + '" style="font-size:16px;font-weight:700;">' +
-          esc(r.pnl_fmt) +
-        '</div>' +
-      '</div>';
-    }
-    container.innerHTML = html;
-  }
-
-  function renderJournal(rows) {
-    if (!journalEl) return;
-    if (!rows || !rows.length) {
-      journalEl.innerHTML = '<div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>';
-      return;
-    }
-    var html = '<div class="table-scroll"><table class="bt-table"><thead><tr><th>Date</th>' +
-      (isOwner ? '<th>Account</th>' : '') +
-      '<th>Pair</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>AI Shadow</th><th>Result</th><th>P&amp;L</th>' +
-      '</tr></thead><tbody>';
-    for (var i = 0; i < rows.length; i++) {
-      var t = rows[i];
-      var tagCls = t.is_win ? "tag-win" : (t.is_loss ? "tag-loss" : "tag-be");
-      html += '<tr><td>' + esc(t.date_str) + '</td>' +
-        (isOwner ? '<td>' + esc(t.username) + '</td>' : '') +
-        '<td><strong>' + esc(t.symbol) + '</strong></td>' +
-        '<td>' + esc(t.direction) + '</td>' +
-        '<td>' + esc(t.entry_price) + '</td>' +
-        '<td>' + esc(t.stop_loss) + '</td>' +
-        '<td>' + esc(t.take_profit) + '</td>' +
-        '<td>' + esc(t.rr_display) + '</td>' +
-        '<td>' + esc(t.ai_str) + '</td>' +
-        '<td class="' + tagCls + '">' + esc(t.status) + '</td>' +
-        '<td class="' + tagCls + '">' + esc(t.pnl_fmt) + '</td></tr>';
-    }
-    html += '</tbody></table></div>';
-    journalEl.innerHTML = html;
-  }
-
-  function applySnapshot(data) {
-    if (!data) return;
-    renderTrades(data.open_trades || []);
-    if (Array.isArray(data.journal_trades)) renderJournal(data.journal_trades);
-    if (wrEl && data.win_rate_label) wrEl.textContent = data.win_rate_label;
-    if (engEl && typeof data.bot_running === "boolean") {
-      engEl.innerHTML = "<strong>Status:</strong> " + (data.bot_running ? "🟢 ENGINE ACTIVE [Cloud Synced]" : "🔴 ENGINE STANDBY [Paused]");
-    }
-    if (dbEl && typeof data.db_connected === "boolean") {
-      dbEl.textContent = "☁️: " + (data.db_connected ? "Connected" : "Offline");
-    }
-    if (riskEl && data.risk_summary) riskEl.textContent = data.risk_summary;
-    if (accEl && data.ctrader_account_id) accEl.textContent = data.ctrader_account_id;
-    if (modeEl && data.ctrader_mode) modeEl.textContent = data.ctrader_mode;
-    if (stBadge && data.ctrader_status) {
-      if (data.ctrader_status === "CONNECTED") { stBadge.textContent = "🟢 CONNECTED"; stBadge.className = "tag-win"; }
-      else if (data.ctrader_status === "REJECTED") { stBadge.textContent = "🔴 REJECTED"; stBadge.className = "tag-loss"; }
-      else if (data.ctrader_status === "PENDING") { stBadge.textContent = "🟡 VERIFYING..."; stBadge.className = "tag-be"; }
-      else { stBadge.textContent = "⚪ NOT CONFIGURED"; stBadge.className = "muted"; }
-    }
-    if (balEl && typeof data.equity === "number") {
-      balEl.textContent = "$" + data.equity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-    if (scanEl && data.ctrader_last_scan) scanEl.textContent = data.ctrader_last_scan;
-    if (renewEl && typeof data.ctrader_auto_renew === "boolean") {
-      renewEl.textContent = data.ctrader_auto_renew ? "🟢 Active" : "⚪ Off (Manual 30d)";
-    }
-    if (msgEl && typeof data.ctrader_status_msg === "string") {
-      msgEl.textContent = data.ctrader_status_msg;
-      msgEl.style.display = data.ctrader_status_msg ? "block" : "none";
-    }
-  }
-
-  var es = null;
-  function connectStream() {
-    if (es) { try { es.close(); } catch (e) {} }
-    es = new EventSource("/api/live-trades-stream?all=" + encodeURIComponent(showAll));
-    es.onopen = function () {
-      if (badge) { badge.textContent = "🟢 LIVE"; badge.className = "tag-win"; }
-    };
-    es.onmessage = function (ev) {
-      try { applySnapshot(JSON.parse(ev.data)); } catch (e) {}
-    };
-    es.onerror = function () {
-      if (badge) { badge.textContent = "🟡 RECONNECTING"; badge.className = "tag-be"; }
-    };
-  }
-
-  connectStream();
-  document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") connectStream();
-  });
-  window.addEventListener("online", connectStream);
 })();
 </script>
 {% endblock %}
