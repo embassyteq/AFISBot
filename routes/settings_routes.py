@@ -1,9 +1,11 @@
 import asyncio
+import os
 import traceback
 from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 
+from ai.setup_classifier import AFISShadowClassifier
 from routes.shared import cloud, get_base_context, get_current_user, log_admin_action, templates
 from utils.admin_mailer import list_license_users, send_license_email_batch
 from utils.app_settings import get_billing_settings, save_plan_prices, save_plan_tags
@@ -129,6 +131,30 @@ async def email_users(
     else:
         status_msg = f"⚠️ Mail failed: {err or 'Check email settings'}"
     return RedirectResponse(f"/admin/settings?section=email&msg={quote_plus(status_msg)}#sec-email", status_code=303)
+
+@router.post("/admin/settings/reset-ai")
+async def reset_ai_memory(
+    request: Request,
+    admin_pin: str = Form(...),
+):
+    user = _require_owner(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    if not _valid_pin(admin_pin):
+        return RedirectResponse("/admin/settings?section=ai&msg=Invalid+Admin+PIN#sec-ai", status_code=303)
+    if not cloud.client:
+        return RedirectResponse("/admin/settings?section=ai&msg=Database+unavailable#sec-ai", status_code=303)
+    try:
+        cloud.client.table("afis_trades").delete().eq("username", "__AI_SCAN_MEMORY__").execute()
+        AFISShadowClassifier._SHARED_SCAN_MEMORY.clear()
+        AFISShadowClassifier._LAST_CLOUD_SYNC_TS = 0.0
+        backup_path = "/tmp/afis_ai_memory_backup.json"
+        if os.path.exists(backup_path):
+            os.remove(backup_path)
+        log_admin_action(user["username"], "RESET_AI_MEMORY", "system", "Cleared AI scan memory from Supabase, RAM, and local backup")
+        return RedirectResponse("/admin/settings?section=ai&msg=✅+AI+memory+wiped+—+learning+fresh+from+zero#sec-ai", status_code=303)
+    except Exception as exc:
+        return RedirectResponse(f"/admin/settings?section=ai&msg={quote_plus('⚠️ AI reset failed: ' + str(exc))}#sec-ai", status_code=303)
 
 
 @router.post("/admin/settings/clear-chat")
