@@ -1,9 +1,6 @@
-
 import os
 import sys
 import time
-import json
-import urllib.request
 import logging
 from datetime import datetime, timezone
 import pandas as pd
@@ -15,7 +12,10 @@ from execution.multi_user_runner import MultiUserCTraderRunner
 from execution.runner_registry import register_runner
 from execution.worker_sharding import WorkerShardCoordinator
 from data.cloud_sync import AFISCloudSync
-from utils.telegram_alert import send_telegram_signal
+from utils.telegram_alert import (
+    send_closed_trade_telegram,
+    send_telegram_signal,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,46 +24,12 @@ logging.basicConfig(
     force=True,
 )
 
-
 def _is_market_weekend(now_utc: datetime) -> bool:
     return (
         (now_utc.weekday() == 4 and now_utc.hour >= 21)
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
-
-
-def _send_closed_trade_telegram(
-    chat_id: str,
-    username: str,
-    symbol: str,
-    direction: str,
-    ticket: int,
-    status: str,
-    net_pnl: float | None,
-) -> None:
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    if not bot_token or not chat_id:
-        return
-    badge = "✅ WIN" if status == "WIN" else ("❌ LOSS" if status == "LOSS" else "⚪ CLOSED")
-    pnl_line = f"\n• Net P&L: ${net_pnl:+,.2f}" if net_pnl is not None else ""
-    text = (
-        f"🔔 AFISBot Trade Settled [{badge}]\n"
-        f"• Pair: {symbol} ({direction})\n"
-        f"• Ticket: #{ticket}\n"
-        f"• Account: {username}{pnl_line}"
-    )
-    try:
-        url = f"https://telegram.org{bot_token}/sendMessage"
-        payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
-        req = urllib.request.Request(
-            url, data=payload, headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(req, timeout=8.0):
-            pass
-    except Exception as e:
-        logging.warning("Closed trade Telegram alert warning [%s]: %s", username, e)
-
 
 def scan_public_market_signals(
     cloud: AFISCloudSync,
@@ -76,7 +42,6 @@ def scan_public_market_signals(
     (as Account: AFISBot), and returns qualified setups so all worker shards
     can execute them on active cTrader accounts without feed-mismatch misses.
     """
-
     qualified_signals: dict = {}
     recipients = (
         shard.fetch_paginated_telegram_recipients(cloud)
@@ -183,6 +148,7 @@ def sync_closed_ctrader_trades(
             .eq("status", "OPEN")
             .execute()
         )
+
         for row in res.data or []:
             uname = str(row.get("username") or "").strip()
             if uname and not shard.owns_username(uname):
@@ -205,7 +171,7 @@ def sync_closed_ctrader_trades(
 
                 cid = chat_by_user.get(uname, "")
                 if cid:
-                    _send_closed_trade_telegram(
+                    send_closed_trade_telegram(
                         chat_id=cid,
                         username=uname,
                         symbol=str(row.get("symbol") or ""),
@@ -216,7 +182,6 @@ def sync_closed_ctrader_trades(
                     )
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
-
 
 def run_ctrader_cloud_loop():
     cloud = AFISCloudSync()
@@ -292,7 +257,6 @@ def run_ctrader_cloud_loop():
         except Exception as loop_err:
             logging.error(f"Worker cycle error: {loop_err}")
             time.sleep(15)
-
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
