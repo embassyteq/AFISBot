@@ -1,5 +1,4 @@
 import asyncio
-import os
 import traceback
 from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
@@ -13,18 +12,15 @@ from utils.sec_pay_sms import get_secret
 
 router = APIRouter()
 
-
 def _require_owner(request: Request) -> dict | None:
     user = get_current_user(request)
     if not user or not user.get("is_owner"):
         return None
     return user
 
-
 def _valid_pin(admin_pin: str) -> bool:
     real_pin = get_secret("ADMIN_PIN").replace(" ", "")
     return bool(real_pin and admin_pin.replace(" ", "") == real_pin)
-
 
 @router.get("/admin/settings")
 async def settings_page(request: Request, msg: str = "", plan: str = "1", section: str = ""):
@@ -50,7 +46,6 @@ async def settings_page(request: Request, msg: str = "", plan: str = "1", sectio
     except Exception:
         traceback.print_exc()
         return PlainTextResponse("Settings error — check web logs", status_code=500)
-
 
 @router.post("/admin/settings/billing")
 async def update_billing(
@@ -91,7 +86,6 @@ async def update_writeup(
     save_plan_tags(updated_tags)
     log_admin_action(user["username"], "UPDATED_PLAN_WRITEUP", "system", f"{key}m=[{updated_tags[key]}]")
     return RedirectResponse(f"/admin/settings?plan={key}&section=writeup&msg=Plan+write-up+saved#sec-writeup", status_code=303)
-
 
 @router.post("/admin/settings/email")
 async def email_users(
@@ -146,16 +140,11 @@ async def reset_ai_memory(
         return RedirectResponse("/admin/settings?section=ai&msg=Database+unavailable#sec-ai", status_code=303)
     try:
         cloud.client.table("afis_trades").delete().eq("username", "__AI_SCAN_MEMORY__").execute()
-        AFISShadowClassifier._SHARED_SCAN_MEMORY.clear()
-        AFISShadowClassifier._LAST_CLOUD_SYNC_TS = 0.0
-        backup_path = "/tmp/afis_ai_memory_backup.json"
-        if os.path.exists(backup_path):
-            os.remove(backup_path)
+        AFISShadowClassifier.reset_memory()
         log_admin_action(user["username"], "RESET_AI_MEMORY", "system", "Cleared AI scan memory from Supabase, RAM, and local backup")
         return RedirectResponse("/admin/settings?section=ai&msg=✅+AI+memory+wiped+—+learning+fresh+from+zero#sec-ai", status_code=303)
     except Exception as exc:
         return RedirectResponse(f"/admin/settings?section=ai&msg={quote_plus('⚠️ AI reset failed: ' + str(exc))}#sec-ai", status_code=303)
-
 
 @router.post("/admin/settings/clear-chat")
 async def clear_all_chat(
