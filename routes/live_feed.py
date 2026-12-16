@@ -12,18 +12,16 @@ from routes.dash_render import (
     _extract_trade_date,
     _format_journal_result,
 )
-from routes.shared import cloud, get_current_user
-from utils.time_zone import get_user_timezone
+from routes.shared import cloud, get_current_user, get_home_win_rate
+from utils.time_zone import format_local_dt, get_user_timezone
 
 router = APIRouter()
-
 
 def _format_price(symbol: str, val: float) -> str:
     if not val or val <= 0:
         return "-"
     decimals = 2 if symbol == "XAUUSD" else 5
     return f"{val:.{decimals}f}"
-
 
 def _calc_floating_pnl(
     symbol: str,
@@ -45,7 +43,6 @@ def _calc_floating_pnl(
     else:
         return None
     return round(diff * units * usd_to_acct, 2)
-
 
 def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
     df = cloud.fetch_trades(
@@ -109,10 +106,64 @@ def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
         )
     return rows_out
 
+def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
+    journal_rows = _build_journal_rows(username, show_all)
+    win_rate_label = get_home_win_rate() or "Tracking..."
+    db_connected = cloud.is_connected()
+    cfg = cloud.get_user_settings(username)
+
+    profile: Dict[str, Any] = {}
+    if cloud.client:
+        try:
+            res = (
+                cloud.client.table("afis_users")
+                .select("*")
+                .eq("username", username)
+                .execute()
+            )
+            profile = next(iter(res.data or []), {})
+        except Exception:
+            profile = {}
+
+    raw_status = str(profile.get("ctrader_status") or "").upper()
+    if profile.get("ctrader_account_id") and not profile.get("ctrader_access_token"):
+        raw_status = "REJECTED"
+    elif not profile.get("ctrader_account_id"):
+        raw_status = "UNCONFIGURED"
+    elif raw_status not in ("CONNECTED", "REJECTED"):
+        raw_status = "PENDING"
+
+    raw_scan = profile.get("ctrader_last_scan")
+    last_scan_local = (
+        format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
+    )
+
+    return {
+        "journal_trades": journal_rows,
+        "win_rate_label": win_rate_label,
+        "db_connected": db_connected,
+        "bot_running": bool(cfg.get("bot_running", True)),
+        "risk_summary": (
+            f"{cfg.get('risk_per_trade_pct')}% Risk | "
+            f"1:{cfg.get('min_rr')} R:R | "
+            f"{cfg.get('max_daily_trades')} Daily | "
+            f"{cfg.get('max_open_trades')} Open | "
+            f"{cfg.get('daily_loss_limit_pct')}% Daily Loss"
+        ),
+        "ctrader_account_id": str(profile.get("ctrader_account_id") or "Not Configured"),
+        "ctrader_mode": "Live" if profile.get("ctrader_is_live") else "Demo",
+        "ctrader_status": raw_status,
+        "ctrader_status_msg": str(profile.get("ctrader_status_msg") or ""),
+        "ctrader_equity": round(float(profile.get("ctrader_equity") or 0.0), 2),
+        "ctrader_last_scan": last_scan_local,
+        "ctrader_auto_renew": bool((profile.get("ctrader_refresh_token") or "").strip()),
+    }
+
 def _build_live_snapshot(
     username: str,
-    journal_rows: List[Dict[str, Any]],
+    meta: Dict[str, Any],
 ) -> Dict[str, Any]:
+    journal_rows = meta.get("journal_trades") or []
     runner = get_active_runner()
     ex = None
     if runner is not None:
@@ -131,7 +182,7 @@ def _build_live_snapshot(
             bids = dict(ex._latest_bid)
             asks = dict(ex._latest_ask)
             init_risks = dict(ex._initial_risk_by_pos)
-            equity = round(float(ex.equity or 0.0), 2)
+            live_eq = round(float(ex.equity or 0.0), 2)
             connected = bool(ex.account_authed and ex.authenticated)
             usd_rate = float(ex._usd_to_account_rate() or 1.0)
 
@@ -184,12 +235,13 @@ def _build_live_snapshot(
                     "pnl_cls": pnl_cls,
                 }
             )
+        final_eq = live_eq if live_eq > 0 else float(meta.get("ctrader_equity") or 0.0)
         return {
+            **meta,
             "source": "broker_live",
             "connected": connected,
-            "equity": equity,
+            "equity": final_eq,
             "open_trades": live_rows,
-            "journal_trades": journal_rows,
         }
 
     fallback_rows: List[Dict[str, Any]] = []
@@ -210,13 +262,12 @@ def _build_live_snapshot(
             }
         )
     return {
+        **meta,
         "source": "cloud_sync",
         "connected": False,
-        "equity": None,
+        "equity": float(meta.get("ctrader_equity") or 0.0),
         "open_trades": fallback_rows,
-        "journal_trades": journal_rows,
     }
-
 
 @router.get("/api/live-trades-stream")
 async def stream_live_trades(request: Request, all: str = "0"):
@@ -231,20 +282,20 @@ async def stream_live_trades(request: Request, all: str = "0"):
     async def event_generator():
         last_payload = ""
         heartbeat_ticks = 0
-        journal_ticks = 0
-        cached_journal: List[Dict[str, Any]] = []
+        meta_ticks = 0
+        cached_meta: Dict[str, Any] = {}
         try:
             while True:
                 if await request.is_disconnected():
                     break
 
-                if journal_ticks == 0:
-                    cached_journal = await asyncio.to_thread(
-                        _build_journal_rows, username, show_all
+                if meta_ticks == 0:
+                    cached_meta = await asyncio.to_thread(
+                        _build_cloud_meta, username, show_all
                     )
-                journal_ticks = (journal_ticks + 1) % 5
+                meta_ticks = (meta_ticks + 1) % 5
 
-                snapshot = _build_live_snapshot(username, cached_journal)
+                snapshot = _build_live_snapshot(username, cached_meta)
                 encoded = json.dumps(snapshot, separators=(",", ":"))
 
                 if encoded != last_payload:
@@ -270,3 +321,4 @@ async def stream_live_trades(request: Request, all: str = "0"):
             "X-Accel-Buffering": "no",
         },
     )
+
