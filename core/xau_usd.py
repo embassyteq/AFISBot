@@ -6,10 +6,9 @@ import numpy as np
 import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
-MIN_SL_DOLLARS = 2.00    # Minimum structural SL floor ($2.00)
-MAX_SL_DOLLARS = 8.00    # High-precision structural SL ceiling ($8.00 max)
+MIN_SL_DOLLARS = 1.80    # Minimum structural SL floor ($1.80)
+MAX_SL_DOLLARS = 5.50    # Tight high-precision structural SL ceiling ($5.50 max)
 XAU_EQ_TOLERANCE = 0.85  # Equal high/low clustering tolerance for Gold ($)
-
 
 @dataclass
 class LiquidityLevel:
@@ -22,12 +21,10 @@ class LiquidityLevel:
     weight: float      # Relevance weight for candidate ranking
     level_id: str      # Unique identifier for deduplication
 
-
 def _completed(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or len(df) < 5:
         return pd.DataFrame()
     return df.iloc[:-1].copy()
-
 
 def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     high, low, close = df["high"], df["low"], df["close"]
@@ -37,7 +34,6 @@ def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
         axis=1,
     ).max(axis=1)
     return tr.rolling(period).mean()
-
 
 def _find_swings(
     df: pd.DataFrame, left: int = 2, right: int = 2
@@ -55,7 +51,6 @@ def _find_swings(
             lows.append((i, float(l_vals[i]), idx_vals[i]))
     return highs, lows
 
-
 def _to_ny_index(df: pd.DataFrame) -> pd.DatetimeIndex:
     if df.index.tzinfo is not None:
         return df.index.tz_convert(NY_TZ)
@@ -71,7 +66,6 @@ def _active_ny_session(ts: pd.Timestamp) -> str:
     if 8 <= hr < 17:
         return "NEW_YORK"
     return "ROLLOVER"
-
 
 def _classify_market_bias(
     h4: pd.DataFrame, h1: pd.DataFrame
@@ -266,7 +260,6 @@ def _has_opposing_room(
     room = ref_price - max(below)
     return room >= min_room, room
 
-
 def _detect_m15_trigger(
     m15: pd.DataFrame,
     bias: str,
@@ -375,35 +368,34 @@ def _select_structural_sl(
     m5_swing: float,
     atr_m5: float,
 ) -> tuple[float | None, float, str]:
-    buf = round(max(0.25, 0.25 * atr_m5), 2)
+    buf = round(max(0.20, 0.18 * atr_m5), 2)
 
     if direction == "BUY":
-        cand_m15 = round(m15_sweep - buf, 2)
-        dist_m15 = round(entry - cand_m15, 2)
         cand_m5 = round(m5_swing - buf, 2)
         dist_m5 = round(entry - cand_m5, 2)
+        cand_m15 = round(m15_sweep - buf, 2)
+        dist_m15 = round(entry - cand_m15, 2)
 
-        if 1.35 <= dist_m15 <= MAX_SL_DOLLARS:
-            final_dist = max(MIN_SL_DOLLARS, dist_m15)
-            return round(entry - final_dist, 2), round(final_dist, 2), "M15_SWEEP"
-        if 1.35 <= dist_m5 <= MAX_SL_DOLLARS:
+        if 1.20 <= dist_m5 <= MAX_SL_DOLLARS:
             final_dist = max(MIN_SL_DOLLARS, dist_m5)
             return round(entry - final_dist, 2), round(final_dist, 2), "M5_SWING"
+        if 1.20 <= dist_m15 <= MAX_SL_DOLLARS:
+            final_dist = max(MIN_SL_DOLLARS, dist_m15)
+            return round(entry - final_dist, 2), round(final_dist, 2), "M15_SWEEP"
         return None, dist_m5, "OUT_OF_RANGE"
 
-    cand_m15 = round(m15_sweep + buf, 2)
-    dist_m15 = round(cand_m15 - entry, 2)
     cand_m5 = round(m5_swing + buf, 2)
     dist_m5 = round(cand_m5 - entry, 2)
+    cand_m15 = round(m15_sweep + buf, 2)
+    dist_m15 = round(cand_m15 - entry, 2)
 
-    if 1.35 <= dist_m15 <= MAX_SL_DOLLARS:
-        final_dist = max(MIN_SL_DOLLARS, dist_m15)
-        return round(entry + final_dist, 2), round(final_dist, 2), "M15_SWEEP"
-    if 1.35 <= dist_m5 <= MAX_SL_DOLLARS:
+    if 1.20 <= dist_m5 <= MAX_SL_DOLLARS:
         final_dist = max(MIN_SL_DOLLARS, dist_m5)
         return round(entry + final_dist, 2), round(final_dist, 2), "M5_SWING"
+    if 1.20 <= dist_m15 <= MAX_SL_DOLLARS:
+        final_dist = max(MIN_SL_DOLLARS, dist_m15)
+        return round(entry + final_dist, 2), round(final_dist, 2), "M15_SWEEP"
     return None, dist_m5, "OUT_OF_RANGE"
-
 
 def _detect_m5_entry(
     m5: pd.DataFrame,
@@ -486,7 +478,6 @@ def _detect_m5_entry(
                         return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.2f}-{fvg_hi:.2f}"}
     return None
 
-
 def _select_discrete_rr(
     direction: str,
     entry: float,
@@ -520,7 +511,6 @@ def _select_discrete_rr(
             break
     return float(chosen), round(entry - chosen * risk_dist, 2)
 
-
 def evaluate_xauusd_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -546,7 +536,7 @@ def evaluate_xauusd_setup(
     if not m5_setup:
         return {
             "signal": None,
-            "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG & $2–$8 SL",
+            "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG & $1.80–$5.50 SL",
             "h4": h4_state,
             "h1": h1_state,
         }
