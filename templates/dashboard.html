@@ -80,7 +80,7 @@
     {% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
     {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
   {% endif %}
-  <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit Risk &amp; Execution Settings</p>
+  <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit Risk and Execution</p>
   <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Configure Settings</button>
   <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
 </div>
