@@ -104,6 +104,7 @@ def send_closed_trade_telegram(
     pnl_line = f"\n• Net P&L: ${net_pnl:+,.2f}" if net_pnl is not None else ""
     text = (
         f"🔔 AFISBot Trade Settled [{badge}]\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
         f"• Pair: {symbol} ({direction})\n"
         f"• Ticket: #{ticket}\n"
         f"• Account: {username}{pnl_line}"
