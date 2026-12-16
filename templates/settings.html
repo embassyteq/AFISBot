@@ -81,6 +81,17 @@
 
   <hr class="settings-divider">
 
+  <form id="sec-ai" class="settings-card js-pin-form" method="post" action="/admin/settings/reset-ai">
+    <h3>🧠 AI Shadow Memory Reset</h3>
+    {% if flash and flash_section == "ai" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
+    <p class="muted" style="margin: 0 0 10px; font-size: 15px;">Wipe all learned AI scan memory from Supabase, RAM, and local backup so AFISBot starts learning fresh from zero.</p>
+
+    <input type="hidden" name="admin_pin" value="">
+    <button class="settings-btn settings-danger-btn" type="submit">🧹 Reset AI Memory</button>
+  </form>
+
+  <hr class="settings-divider">
+
   <form id="sec-chat" class="settings-card js-pin-form" method="post" action="/admin/settings/clear-chat">
     <h3>💬 Support Chat Maintenance</h3>
     {% if flash and flash_section == "chat" %}<p class="settings-flash">{{ flash }}</p>{% endif %}
