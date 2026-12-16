@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -272,40 +272,33 @@ def _build_live_snapshot(
 
 def _build_admin_cluster_snapshot() -> Dict[str, Any]:
     now_utc = datetime.now(timezone.utc)
+    cutoff = (now_utc - timedelta(seconds=60)).isoformat()
     shards: List[Dict[str, Any]] = []
-    connected_count = 0
-    live_count = 0
-    demo_count = 0
-    total_equity = 0.0
+    users_all: List[Dict[str, Any]] = []
     pending_count = 0
-    licensed_count = 0
 
     if cloud.client:
         try:
             w_rows = (
-                cloud.client.table("afis_worker_nodes")
-                .select("*")
+                cloud.client.table("afis_workers")
+                .select("worker_id, last_seen, active_accounts")
+                .gte("last_seen", cutoff)
                 .order("worker_id")
                 .execute()
                 .data
                 or []
             )
-            active_nodes = []
-            for w in w_rows:
-                hb_raw = str(w.get("last_heartbeat") or "")
-                if not hb_raw:
-                    continue
-                hb_dt = datetime.fromisoformat(hb_raw.replace("Z", "+00:00"))
-                age_s = max(0, int((now_utc - hb_dt).total_seconds()))
-                if age_s <= 180:
-                    active_nodes.append((w, age_s))
-            active_nodes.sort(key=lambda x: str(x[0].get("worker_id") or ""))
-            for idx, (w, age_s) in enumerate(active_nodes, start=1):
+            for idx, r in enumerate(w_rows, start=1):
+                ls_raw = str(r.get("last_seen") or "")
+                age_s = 0
+                if ls_raw:
+                    dt = datetime.fromisoformat(ls_raw.replace("Z", "+00:00"))
+                    age_s = max(0, int((now_utc - dt).total_seconds()))
                 shards.append(
                     {
                         "index": idx,
-                        "worker_id": str(w.get("worker_id") or ""),
-                        "accounts": int(w.get("active_accounts") or 0),
+                        "worker_id": str(r.get("worker_id") or "worker"),
+                        "accounts": int(r.get("active_accounts") or 0),
                         "age_s": age_s,
                     }
                 )
@@ -313,28 +306,38 @@ def _build_admin_cluster_snapshot() -> Dict[str, Any]:
             pass
 
         try:
-            u_rows = (
-                cloud.client.table("afis_users")
-                .select("username,is_owner,license_active,ctrader_status,ctrader_is_live,ctrader_equity")
+            p_rows = (
+                cloud.client.table("afis_payments")
+                .select("id")
+                .eq("status", "PENDING")
                 .execute()
                 .data
                 or []
             )
-            for u in u_rows:
-                if not u.get("is_owner"):
-                    if u.get("license_active"):
-                        licensed_count += 1
-                    else:
-                        pending_count += 1
-                if str(u.get("ctrader_status") or "").upper() == "CONNECTED":
-                    connected_count += 1
-                    if u.get("ctrader_is_live"):
-                        live_count += 1
-                    else:
-                        demo_count += 1
-                    total_equity += float(u.get("ctrader_equity") or 0.0)
+            pending_count = len(p_rows)
         except Exception:
             pass
+
+        try:
+            users_all = (
+                cloud.client.table("afis_users")
+                .select("username, is_owner, license_active, ctrader_status, ctrader_is_live, ctrader_equity")
+                .execute()
+                .data
+                or []
+            )
+        except Exception:
+            users_all = []
+
+    licensed_count = sum(1 for u in users_all if not u.get("is_owner"))
+    connected_users = [
+        u for u in users_all
+        if str(u.get("ctrader_status") or "").upper() == "CONNECTED"
+    ]
+    total_equity = sum(float(u.get("ctrader_equity") or 0.0) for u in connected_users)
+    demo_count = sum(1 for u in connected_users if not bool(u.get("ctrader_is_live", False)))
+    live_count = sum(1 for u in connected_users if bool(u.get("ctrader_is_live", False)))
+    connected_count = len(connected_users)
 
     runner = get_active_runner()
     if runner is not None:
