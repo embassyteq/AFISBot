@@ -6,10 +6,9 @@ import numpy as np
 import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
-GBPUSD_MIN_SL = 0.0006   # 6.0 pips minimum structural SL floor
-GBPUSD_MAX_SL = 0.0015   # 15.0 pips hard structural SL ceiling
+GBPUSD_MIN_SL = 0.00055  # 5.5 pips minimum structural SL floor
+GBPUSD_MAX_SL = 0.00110  # 11.0 pips tight structural SL ceiling
 GBPUSD_EQ_TOL = 0.00015  # 1.5 pips equal-high/equal-low tolerance
-
 
 @dataclass
 class GBPLiquidityLevel:
@@ -22,12 +21,10 @@ class GBPLiquidityLevel:
     weight: float
     level_id: str
 
-
 def _completed(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or len(df) < 5:
         return pd.DataFrame()
     return df.iloc[:-1].copy()
-
 
 def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     high, low, close = df["high"], df["low"], df["close"]
@@ -37,7 +34,6 @@ def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
         axis=1,
     ).max(axis=1)
     return tr.rolling(period).mean()
-
 
 def _find_swings(
     df: pd.DataFrame, left: int = 2, right: int = 2
@@ -55,7 +51,6 @@ def _find_swings(
             lows.append((i, float(l_vals[i]), idx_vals[i]))
     return highs, lows
 
-
 def _to_ny_index(df: pd.DataFrame) -> pd.DatetimeIndex:
     if df.index.tzinfo is not None:
         return df.index.tz_convert(NY_TZ)
@@ -71,7 +66,6 @@ def _active_ny_session(ts: pd.Timestamp) -> str:
     if 8 <= hr < 17:
         return "NEW_YORK"
     return "ROLLOVER"
-
 
 def _classify_market_bias(
     h4: pd.DataFrame, h1: pd.DataFrame
@@ -266,7 +260,6 @@ def _has_opposing_room(
     room = ref_price - max(below)
     return room >= min_room, room
 
-
 def _detect_m15_trigger(
     m15: pd.DataFrame,
     bias: str,
@@ -301,7 +294,7 @@ def _detect_m15_trigger(
             sweep_ts = swept_bars["low"].idxmin()
             if recent.loc[sweep_ts:][recent.loc[sweep_ts:]["close"] > lv.price].empty:
                 continue
-            has_room, room = _has_opposing_room("BUY", last_close, atr_m15, liq)
+            has_room, _ = _has_opposing_room("BUY", last_close, atr_m15, liq)
             if not has_room or (lv.price - sweep_ext) > 2.8 * atr_m15:
                 continue
             score = lv.weight + (0.35 if bias == "BULLISH" else 0.0) + min(0.5, (last_close - lv.price) / atr_m15)
@@ -317,7 +310,7 @@ def _detect_m15_trigger(
             sweep_ts = swept_bars["high"].idxmax()
             if recent.loc[sweep_ts:][recent.loc[sweep_ts:]["close"] < lv.price].empty:
                 continue
-            has_room, room = _has_opposing_room("SELL", last_close, atr_m15, liq)
+            has_room, _ = _has_opposing_room("SELL", last_close, atr_m15, liq)
             if not has_room or (sweep_ext - lv.price) > 2.8 * atr_m15:
                 continue
             score = lv.weight + (0.35 if bias == "BEARISH" else 0.0) + min(0.5, (lv.price - last_close) / atr_m15)
@@ -371,35 +364,34 @@ def _select_structural_sl(
     m5_swing: float,
     atr_m5: float,
 ) -> tuple[float | None, float, str]:
-    buf = round(max(0.00010, 0.20 * atr_m5), 5)
+    buf = round(max(0.00008, 0.15 * atr_m5), 5)
 
     if direction == "BUY":
-        cand_m15 = round(m15_sweep - buf, 5)
-        dist_m15 = round(entry - cand_m15, 5)
         cand_m5 = round(m5_swing - buf, 5)
         dist_m5 = round(entry - cand_m5, 5)
+        cand_m15 = round(m15_sweep - buf, 5)
+        dist_m15 = round(entry - cand_m15, 5)
 
-        if 0.00040 <= dist_m15 <= GBPUSD_MAX_SL:
-            final_dist = max(GBPUSD_MIN_SL, dist_m15)
-            return round(entry - final_dist, 5), round(final_dist, 5), "M15_SWEEP"
-        if 0.00040 <= dist_m5 <= GBPUSD_MAX_SL:
+        if 0.00035 <= dist_m5 <= GBPUSD_MAX_SL:
             final_dist = max(GBPUSD_MIN_SL, dist_m5)
             return round(entry - final_dist, 5), round(final_dist, 5), "M5_SWING"
+        if 0.00035 <= dist_m15 <= GBPUSD_MAX_SL:
+            final_dist = max(GBPUSD_MIN_SL, dist_m15)
+            return round(entry - final_dist, 5), round(final_dist, 5), "M15_SWEEP"
         return None, dist_m5, "OUT_OF_RANGE"
 
-    cand_m15 = round(m15_sweep + buf, 5)
-    dist_m15 = round(cand_m15 - entry, 5)
     cand_m5 = round(m5_swing + buf, 5)
     dist_m5 = round(cand_m5 - entry, 5)
+    cand_m15 = round(m15_sweep + buf, 5)
+    dist_m15 = round(cand_m15 - entry, 5)
 
-    if 0.00040 <= dist_m15 <= GBPUSD_MAX_SL:
-        final_dist = max(GBPUSD_MIN_SL, dist_m15)
-        return round(entry + final_dist, 5), round(final_dist, 5), "M15_SWEEP"
-    if 0.00040 <= dist_m5 <= GBPUSD_MAX_SL:
+    if 0.00035 <= dist_m5 <= GBPUSD_MAX_SL:
         final_dist = max(GBPUSD_MIN_SL, dist_m5)
         return round(entry + final_dist, 5), round(final_dist, 5), "M5_SWING"
+    if 0.00035 <= dist_m15 <= GBPUSD_MAX_SL:
+        final_dist = max(GBPUSD_MIN_SL, dist_m15)
+        return round(entry + final_dist, 5), round(final_dist, 5), "M15_SWEEP"
     return None, dist_m5, "OUT_OF_RANGE"
-
 
 def _detect_m5_entry(
     m5: pd.DataFrame,
@@ -482,7 +474,6 @@ def _detect_m5_entry(
                         return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.5f}-{fvg_hi:.5f}"}
     return None
 
-
 def _select_discrete_rr(
     direction: str,
     entry: float,
@@ -516,7 +507,6 @@ def _select_discrete_rr(
             break
     return float(chosen), round(entry - chosen * risk_dist, 5)
 
-
 def evaluate_gbpusd_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -542,7 +532,7 @@ def evaluate_gbpusd_setup(
     if not m5_setup:
         return {
             "signal": None,
-            "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG & 6–15p SL",
+            "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG & 5.5–11p SL",
             "h4": h4_state,
             "h1": h1_state,
         }
