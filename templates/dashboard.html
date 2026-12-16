@@ -88,12 +88,12 @@
 <hr class="divider" />
 
 <div id="sec-broker">
-  <h2 class="sec-title">🔗 Broker API Connection</h2>
+  <h2 class="sec-title">🔗 Broker and API Connection</h2>
   {% if flash_section == "broker" %}
     {% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
     {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
   {% endif %}
-  <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit cTrader Credentials</p>
+  <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit Broker and cTrader API</p>
   <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Configure Settings</button>
   <p class="muted">Account: <strong id="liveBrokerAccId">{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong id="liveBrokerMode">{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
   <div class="card" style="margin-top: 10px;">
