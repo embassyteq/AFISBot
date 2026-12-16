@@ -1,4 +1,4 @@
-const CACHE_NAME = "afisbot-pwa-v1";
+const CACHE_NAME = "afisbot-pwa-v2";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/assets/afisbot.png",
@@ -28,18 +28,23 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  // Never intercept or cache live SSE / JSON API endpoints
   if (url.pathname.startsWith("/api/")) return;
 
-  // Network-first for HTML pages so live server state is always fresh
   if (req.mode === "navigate" || (req.headers.get("accept") || "").includes("text/html")) {
     event.respondWith(
-      fetch(req).catch(() => caches.match(req))
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((hit) => hit || caches.match("/dashboard")))
     );
     return;
   }
 
-  // Cache-first with network fallback for static CSS/JS/icons
   event.respondWith(
     caches.match(req).then((cached) => cached || fetch(req))
   );
