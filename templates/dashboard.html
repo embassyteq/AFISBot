@@ -75,25 +75,25 @@
 <hr class="divider" />
 
 <div id="sec-risk">
-  <h2 class="sec-title">⚙️ Risk &amp; Execution Settings</h2>
+  <h2 class="sec-title">⚙️ Execution Settings</h2>
   {% if flash_section == "risk" %}
     {% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
     {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
   {% endif %}
-  <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Edit Risk Settings</button>
+  <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Configure Settings</button>
   <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
 </div>
 
 <hr class="divider" />
 
 <div id="sec-broker">
-  <h2 class="sec-title">🔗 Broker API Connection [cTrader Cloud]</h2>
+  <h2 class="sec-title">🔗 Broker API Connection</h2>
   {% if flash_section == "broker" %}
     {% if flash_ok %}<div class="alert-ok">{{ flash_ok }}</div>{% endif %}
     {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
   {% endif %}
   <p class="muted" style="margin-bottom: 10px;">⚙️ Configure / Edit cTrader Account Credentials</p>
-  <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Edit Broker's Settings</button>
+  <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Configure Settings</button>
   <p class="muted">Account: <strong id="liveBrokerAccId">{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong id="liveBrokerMode">{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
   <div class="card" style="margin-top: 10px;">
     <div class="row-between" style="margin-bottom: 4px;">
@@ -140,7 +140,7 @@
 <hr class="divider" />
 
 <div id="sec-scan">
-  <h2 class="sec-title">🎯 Strategy Scanner [GBPUSD &amp; XAUUSD]</h2>
+  <h2 class="sec-title">🎯 Strategy Scanner</h2>
   <div class="grid-2">
     <form method="post" action="/dashboard/scan">
       <input type="hidden" name="symbol" value="GBPUSD" />
@@ -340,3 +340,7 @@
 })();
 </script>
 {% endblock %}
+
+
+
+
