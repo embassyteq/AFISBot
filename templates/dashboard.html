@@ -144,11 +144,11 @@
   <div class="grid-2">
     <form method="post" action="/dashboard/scan">
       <input type="hidden" name="symbol" value="GBPUSD" />
-      <button type="submit" id="btnScanGBP" class="btn-primary" onclick="this.textContent='⏳ Scanning GBPUSD...';">🔍 Scan GBPUSD</button>
+      <button type="submit" class="btn-primary" onclick="this.textContent='⏳ Scanning GBPUSD...';">🔍 Scan GBPUSD</button>
     </form>
     <form method="post" action="/dashboard/scan">
       <input type="hidden" name="symbol" value="XAUUSD" />
-      <button type="submit" id="btnScanXAU" class="btn-secondary" onclick="this.textContent='⏳ Scanning XAUUSD...';">🥇 Scan XAUUSD</button>
+      <button type="submit" class="btn-secondary" onclick="this.textContent='⏳ Scanning XAUUSD...';">🥇 Scan XAUUSD</button>
     </form>
   </div>
 
@@ -332,15 +332,6 @@
 
 <script>
 (function () {
-  function resetScanBtns() {
-    var g = document.getElementById("btnScanGBP");
-    var x = document.getElementById("btnScanXAU");
-    if (g) g.textContent = "🔍 Scan GBPUSD";
-    if (x) x.textContent = "🥇 Scan XAUUSD";
-  }
-  resetScanBtns();
-  window.addEventListener("pageshow", resetScanBtns);
-
   var sec = "{{ flash_section or '' }}";
   if (sec) {
     var target = document.getElementById("sec-" + sec);
@@ -370,7 +361,7 @@
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
-    function renderTrades(rows) {
+  function renderTrades(rows) {
     if (!rows || !rows.length) {
       container.innerHTML = '<p class="muted" style="font-size: 12.5px; margin-top: 6px;">No open trades currently active on your account.</p>';
       return;
@@ -473,21 +464,11 @@
     };
   }
 
-  function wakeSync() {
-    fetch("/api/live-snapshot?all=" + encodeURIComponent(showAll), { cache: "no-store" })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d) applySnapshot(d); })
-      .catch(function () {});
-    connectStream();
-  }
-
   connectStream();
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") wakeSync();
+    if (document.visibilityState === "visible") connectStream();
   });
-  window.addEventListener("focus", wakeSync);
-  window.addEventListener("pageshow", wakeSync);
-  window.addEventListener("online", wakeSync);
+  window.addEventListener("online", connectStream);
 })();
 </script>
 {% endblock %}
