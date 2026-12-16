@@ -1,10 +1,13 @@
-const CACHE_NAME = "afisbot-pwa-v2";
+const CACHE_NAME = "afisbot-pwa-v4";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/assets/afisbot.png",
   "/static/css/home.css?v=14",
   "/static/css/dashboard.css?v=2",
-  "/static/js/theme.js?v=2"
+  "/static/js/app.js",
+  "/static/js/theme.js?v=2",
+  "/static/js/chat_widget.js?v=1",
+  "/static/js/live_feed.js?v=1"
 ];
 
 self.addEventListener("install", (event) => {
