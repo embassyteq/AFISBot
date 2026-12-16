@@ -74,6 +74,7 @@
     font-size: 14px;
     font-weight: 600;
     opacity: 0;
+
     pointer-events: none;
     transition: transform 0.2s ease, opacity 0.2s ease;
   }
@@ -149,6 +150,7 @@
       var overlays = document.querySelectorAll(
         ".afis-chat-overlay.open, .modal-backdrop.open, .modal.open, .modal.show, .popup.open, .popup.show, .dialog-backdrop.open, [data-modal].open, dialog[open]"
       );
+
       for (var i = 0; i < overlays.length; i++) {
         if (isVisible(overlays[i]) || overlays[i].open) {
           locked = true;
@@ -437,6 +439,20 @@
   </div>
 
   {% include "partials/chat_widget.html" %}
+  <script>
+  (function () {
+    if (typeof EventSource === "undefined") return;
+    if (document.getElementById("liveWinRateVal")) return;
+    var metricEl = document.querySelector(".metric-value");
+    if (!metricEl) return;
+    var pubEs = new EventSource("/api/public-live-stream");
+    pubEs.onmessage = function (ev) {
+      try {
+        var d = JSON.parse(ev.data);
+        if (d && d.win_rate_label) metricEl.textContent = d.win_rate_label;
+      } catch (e) {}
+    };
+  })();
+  </script>
 </body>
 </html>
-
