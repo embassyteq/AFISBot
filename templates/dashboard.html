@@ -46,7 +46,7 @@
 <div id="sec-activity">
   <div class="row-between" style="margin-bottom: 8px;">
     <h2 class="sec-title" style="margin-bottom: 0;">📍 Active Trades</h2>
-    <span id="liveFeedBadge" class="tag-be" style="font-size: 11px;">● LIVE STREAM</span>
+    <span id="liveFeedBadge" class="tag-be" style="font-size: 11px;">● LIVE</span>
   </div>
 
   <div id="liveOpenTradesContainer">
@@ -418,7 +418,7 @@
 
   var es = new EventSource("/api/live-trades-stream?all=" + encodeURIComponent(showAll));
   es.onopen = function () {
-    if (badge) { badge.textContent = "🟢 LIVE STREAM"; badge.className = "tag-win"; }
+    if (badge) { badge.textContent = "🟢 LIVE"; badge.className = "tag-win"; }
   };
   es.onmessage = function (ev) {
     try {
@@ -455,7 +455,7 @@
     } catch (e) {}
   };
   es.onerror = function () {
-    if (badge) { badge.textContent = "🟡 RECONNECTING..."; badge.className = "tag-be"; }
+    if (badge) { badge.textContent = "🟡 RECONNECTING"; badge.className = "tag-be"; }
   };
 })();
 </script>
