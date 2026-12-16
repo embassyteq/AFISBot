@@ -5,7 +5,7 @@
 {% block content %}
 <div>
   <div class="metric-label">Overall Win Rate</div>
-  <div class="metric-value">{{ win_rate_label or "Tracking..." }}</div>
+  <div class="metric-value" id="liveWinRateVal">{{ win_rate_label or "Tracking..." }}</div>
   <p class="muted">📊 Live aggregated performance across all active AFISBot Admin &amp; Client terminals.</p>
 </div>
 
@@ -35,10 +35,10 @@
     </form>
   </div>
 
-  <div class="info-banner">
+  <div class="info-banner" id="liveEngineBanner">
     <strong>Status:</strong> {{ "🟢 ENGINE ACTIVE [Cloud Synced]" if cfg.bot_running else "🔴 ENGINE STANDBY [Paused]" }}
   </div>
-  <p class="muted">☁️: {{ "Connected" if db_connected else "Offline" }}</p>
+  <p class="muted" id="liveDbStatus">☁️: {{ "Connected" if db_connected else "Offline" }}</p>
 </div>
 
 <hr class="divider" />
@@ -81,7 +81,7 @@
     {% if flash_warn %}<div class="alert-warn">{{ flash_warn }}</div>{% endif %}
   {% endif %}
   <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Edit Risk Settings</button>
-  <p class="muted" style="font-size: 12px;">☑️ <strong>{{ cfg.risk_per_trade_pct }}% Risk</strong> | <strong>1:{{ cfg.min_rr }} R:R</strong> | <strong>{{ cfg.max_daily_trades }} Daily</strong> | <strong>{{ cfg.max_open_trades }} Open</strong> | <strong>{{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
+  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
 </div>
 
 <hr class="divider" />
@@ -94,19 +94,13 @@
   {% endif %}
   <p class="muted" style="margin-bottom: 10px;">⚙️ Configure / Edit cTrader Account Credentials</p>
   <button type="button" class="btn-primary" style="margin-bottom: 10px;" onclick="document.getElementById('brokerModal').classList.add('open');">📝 Edit Broker's Settings</button>
-  <p class="muted">Account: <strong>{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong>{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
+  <p class="muted">Account: <strong id="liveBrokerAccId">{{ profile.ctrader_account_id or 'Not Configured' }}</strong> | Mode: <strong id="liveBrokerMode">{{ 'Live' if profile.ctrader_is_live else 'Demo' }}</strong></p>
   <div class="card" style="margin-top: 10px;">
     <div class="row-between" style="margin-bottom: 4px;">
       <span class="muted">Cloud Status</span>
-      {% if ctrader_status == "CONNECTED" %}
-        <span class="tag-win">🟢 CONNECTED</span>
-      {% elif ctrader_status == "REJECTED" %}
-        <span class="tag-loss">🔴 REJECTED</span>
-      {% elif ctrader_status == "PENDING" %}
-        <span class="tag-be">🟡 VERIFYING...</span>
-      {% else %}
-        <span class="muted">⚪ NOT CONFIGURED</span>
-      {% endif %}
+      <span id="liveBrokerStatusBadge" class="{{ 'tag-win' if ctrader_status == 'CONNECTED' else ('tag-loss' if ctrader_status == 'REJECTED' else ('tag-be' if ctrader_status == 'PENDING' else 'muted')) }}">
+        {% if ctrader_status == "CONNECTED" %}🟢 CONNECTED{% elif ctrader_status == "REJECTED" %}🔴 REJECTED{% elif ctrader_status == "PENDING" %}🟡 VERIFYING...{% else %}⚪ NOT CONFIGURED{% endif %}
+      </span>
     </div>
 
     {% if ctrader_status == "CONNECTED" %}
@@ -116,16 +110,14 @@
       </div>
       <div class="row-between" style="margin-bottom: 4px;">
         <span class="muted">Last Scan</span>
-        <span style="font-size: 12.5px;">{{ ctrader_last_scan }}</span>
+        <span id="liveLastScanVal" style="font-size: 12.5px;">{{ ctrader_last_scan }}</span>
       </div>
       <div class="row-between" style="margin-bottom: 4px;">
         <span class="muted">30-Day Auto-Renew</span>
-        <span style="font-size: 12.5px;">{{ "🟢 Active" if ctrader_auto_renew else "⚪ Off (Manual 30d)" }}</span>
+        <span id="liveAutoRenewVal" style="font-size: 12.5px;">{{ "🟢 Active" if ctrader_auto_renew else "⚪ Off (Manual 30d)" }}</span>
       </div>
     {% endif %}
-    {% if ctrader_status_msg %}
-      <p class="muted" style="font-size: 12px; margin-top: 4px;">{{ ctrader_status_msg }}</p>
-    {% endif %}
+    <p id="liveBrokerMsg" class="muted" style="font-size: 12px; margin-top: 4px; {% if not ctrader_status_msg %}display:none;{% endif %}">{{ ctrader_status_msg }}</p>
 
     {% if ctrader_status == "CONNECTED" and not profile.ctrader_is_live %}
       <div class="grid-2" style="margin-top: 10px;">
@@ -350,6 +342,16 @@
   var journalEl = document.getElementById("liveJournalContainer");
   var badge = document.getElementById("liveFeedBadge");
   var balEl = document.getElementById("liveBalanceVal");
+  var wrEl = document.getElementById("liveWinRateVal");
+  var engEl = document.getElementById("liveEngineBanner");
+  var dbEl = document.getElementById("liveDbStatus");
+  var riskEl = document.getElementById("liveRiskSummary");
+  var accEl = document.getElementById("liveBrokerAccId");
+  var modeEl = document.getElementById("liveBrokerMode");
+  var stBadge = document.getElementById("liveBrokerStatusBadge");
+  var scanEl = document.getElementById("liveLastScanVal");
+  var renewEl = document.getElementById("liveAutoRenewVal");
+  var msgEl = document.getElementById("liveBrokerMsg");
   var isOwner = {{ "true" if user.is_owner else "false" }};
   var showAll = "{{ '1' if show_all else '0' }}";
   if (!container || typeof EventSource === "undefined") return;
@@ -423,8 +425,32 @@
       var data = JSON.parse(ev.data);
       renderTrades(data.open_trades || []);
       if (Array.isArray(data.journal_trades)) renderJournal(data.journal_trades);
-      if (balEl && typeof data.equity === "number" && data.equity > 0) {
+      if (wrEl && data.win_rate_label) wrEl.textContent = data.win_rate_label;
+      if (engEl && typeof data.bot_running === "boolean") {
+        engEl.innerHTML = "<strong>Status:</strong> " + (data.bot_running ? "🟢 ENGINE ACTIVE [Cloud Synced]" : "🔴 ENGINE STANDBY [Paused]");
+      }
+      if (dbEl && typeof data.db_connected === "boolean") {
+        dbEl.textContent = "☁️: " + (data.db_connected ? "Connected" : "Offline");
+      }
+      if (riskEl && data.risk_summary) riskEl.textContent = data.risk_summary;
+      if (accEl && data.ctrader_account_id) accEl.textContent = data.ctrader_account_id;
+      if (modeEl && data.ctrader_mode) modeEl.textContent = data.ctrader_mode;
+      if (stBadge && data.ctrader_status) {
+        if (data.ctrader_status === "CONNECTED") { stBadge.textContent = "🟢 CONNECTED"; stBadge.className = "tag-win"; }
+        else if (data.ctrader_status === "REJECTED") { stBadge.textContent = "🔴 REJECTED"; stBadge.className = "tag-loss"; }
+        else if (data.ctrader_status === "PENDING") { stBadge.textContent = "🟡 VERIFYING..."; stBadge.className = "tag-be"; }
+        else { stBadge.textContent = "⚪ NOT CONFIGURED"; stBadge.className = "muted"; }
+      }
+      if (balEl && typeof data.equity === "number") {
         balEl.textContent = "$" + data.equity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      if (scanEl && data.ctrader_last_scan) scanEl.textContent = data.ctrader_last_scan;
+      if (renewEl && typeof data.ctrader_auto_renew === "boolean") {
+        renewEl.textContent = data.ctrader_auto_renew ? "🟢 Active" : "⚪ Off (Manual 30d)";
+      }
+      if (msgEl && typeof data.ctrader_status_msg === "string") {
+        msgEl.textContent = data.ctrader_status_msg;
+        msgEl.style.display = data.ctrader_status_msg ? "block" : "none";
       }
     } catch (e) {}
   };
