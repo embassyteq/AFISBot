@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -269,6 +270,172 @@ def _build_live_snapshot(
         "open_trades": fallback_rows,
     }
 
+def _build_admin_cluster_snapshot() -> Dict[str, Any]:
+    now_utc = datetime.now(timezone.utc)
+    shards: List[Dict[str, Any]] = []
+    connected_count = 0
+    live_count = 0
+    demo_count = 0
+    total_equity = 0.0
+    pending_count = 0
+    licensed_count = 0
+
+    if cloud.client:
+        try:
+            w_rows = (
+                cloud.client.table("afis_worker_nodes")
+                .select("*")
+                .order("worker_id")
+                .execute()
+                .data
+                or []
+            )
+            active_nodes = []
+            for w in w_rows:
+                hb_raw = str(w.get("last_heartbeat") or "")
+                if not hb_raw:
+                    continue
+                hb_dt = datetime.fromisoformat(hb_raw.replace("Z", "+00:00"))
+                age_s = max(0, int((now_utc - hb_dt).total_seconds()))
+                if age_s <= 180:
+                    active_nodes.append((w, age_s))
+            active_nodes.sort(key=lambda x: str(x[0].get("worker_id") or ""))
+            for idx, (w, age_s) in enumerate(active_nodes, start=1):
+                shards.append(
+                    {
+                        "index": idx,
+                        "worker_id": str(w.get("worker_id") or ""),
+                        "accounts": int(w.get("active_accounts") or 0),
+                        "age_s": age_s,
+                    }
+                )
+        except Exception:
+            pass
+
+        try:
+            u_rows = (
+                cloud.client.table("afis_users")
+                .select("username,is_owner,license_active,ctrader_status,ctrader_is_live,ctrader_equity")
+                .execute()
+                .data
+                or []
+            )
+            for u in u_rows:
+                if not u.get("is_owner"):
+                    if u.get("license_active"):
+                        licensed_count += 1
+                    else:
+                        pending_count += 1
+                if str(u.get("ctrader_status") or "").upper() == "CONNECTED":
+                    connected_count += 1
+                    if u.get("ctrader_is_live"):
+                        live_count += 1
+                    else:
+                        demo_count += 1
+                    total_equity += float(u.get("ctrader_equity") or 0.0)
+        except Exception:
+            pass
+
+    runner = get_active_runner()
+    if runner is not None:
+        with runner._pool_lock:
+            local_execs = list(runner.executors.values())
+        if local_execs and connected_count == 0:
+            for ex in local_execs:
+                if ex.account_authed and ex.authenticated:
+                    connected_count += 1
+                    if ex.is_live:
+                        live_count += 1
+                    else:
+                        demo_count += 1
+                    total_equity += float(ex.equity or 0.0)
+
+    return {
+        "shard_count": len(shards),
+        "shards": shards,
+        "connected_count": connected_count,
+        "live_count": live_count,
+        "demo_count": demo_count,
+        "total_equity": round(total_equity, 2),
+        "pending_count": pending_count,
+        "licensed_count": licensed_count,
+    }
+
+@router.get("/api/public-live-stream")
+async def stream_public_live(request: Request):
+    async def event_generator():
+        last_payload = ""
+        heartbeat_ticks = 0
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                wr = await asyncio.to_thread(get_home_win_rate)
+                encoded = json.dumps(
+                    {"win_rate_label": wr or "Tracking..."},
+                    separators=(",", ":"),
+                )
+                if encoded != last_payload:
+                    last_payload = encoded
+                    heartbeat_ticks = 0
+                    yield f"data: {encoded}\n\n"
+                else:
+                    heartbeat_ticks += 1
+                    if heartbeat_ticks >= 3:
+                        heartbeat_ticks = 0
+                        yield ": keepalive\n\n"
+                await asyncio.sleep(4.0)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+@router.get("/api/admin-live-stream")
+async def stream_admin_live(request: Request):
+    user = get_current_user(request)
+    if not user or not user.get("is_owner"):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+    async def event_generator():
+        last_payload = ""
+        heartbeat_ticks = 0
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                snap = await asyncio.to_thread(_build_admin_cluster_snapshot)
+                encoded = json.dumps(snap, separators=(",", ":"))
+                if encoded != last_payload:
+                    last_payload = encoded
+                    heartbeat_ticks = 0
+                    yield f"data: {encoded}\n\n"
+                else:
+                    heartbeat_ticks += 1
+                    if heartbeat_ticks >= 5:
+                        heartbeat_ticks = 0
+                        yield ": keepalive\n\n"
+                await asyncio.sleep(2.0)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
 @router.get("/api/live-trades-stream")
 async def stream_live_trades(request: Request, all: str = "0"):
     user = get_current_user(request)
@@ -321,4 +488,3 @@ async def stream_live_trades(request: Request, all: str = "0"):
             "X-Accel-Buffering": "no",
         },
     )
-
