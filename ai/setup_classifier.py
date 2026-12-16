@@ -18,7 +18,6 @@ AI_MEMORY_USER = "__AI_SCAN_MEMORY__"
 NY_TZ = ZoneInfo("America/New_York")
 BACKUP_PATH = "/tmp/afis_ai_memory_backup.json"
 
-
 class AFISShadowClassifier:
     """
     Evidence-Based Self-Learning AI Setup Evaluator.
@@ -29,6 +28,18 @@ class AFISShadowClassifier:
     """
     _SHARED_SCAN_MEMORY: dict[str, dict] = {}
     _FEATURE_CACHE: dict[str, list[float]] = {}
+    _LAST_CLOUD_SYNC_TS: float = 0.0
+
+    @classmethod
+    def reset_memory(cls) -> None:
+        cls._SHARED_SCAN_MEMORY.clear()
+        cls._FEATURE_CACHE.clear()
+        cls._LAST_CLOUD_SYNC_TS = 0.0
+        try:
+            if os.path.exists(BACKUP_PATH):
+                os.remove(BACKUP_PATH)
+        except Exception:
+            pass
 
     def __init__(self):
         self.symbol_models: dict[str, dict] = {}
@@ -365,6 +376,7 @@ class AFISShadowClassifier:
                 "status": st_db,
                 "pnl": round(pnl_v, 2),
             }
+
             rk = self._record_key(rec)
             rec["ticket"] = self._synthetic_ticket(rk)
             feats = row.get("features")
@@ -392,7 +404,8 @@ class AFISShadowClassifier:
         merged: dict[str, dict] = dict(AFISShadowClassifier._SHARED_SCAN_MEMORY)
         if cloud and getattr(cloud, "client", None):
             now_ts = datetime.now(timezone.utc).timestamp()
-            if force or not merged or (now_ts - self.last_train_ts) >= 600:
+            if force or not merged or (now_ts - AFISShadowClassifier._LAST_CLOUD_SYNC_TS) >= 600:
+                AFISShadowClassifier._LAST_CLOUD_SYNC_TS = now_ts
                 self.last_train_ts = now_ts
                 try:
                     res = (
