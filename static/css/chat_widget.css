@@ -27,14 +27,14 @@
   position: fixed;
   inset: 0;
   z-index: 960;
-  background: rgba(0, 0, 0, 0.78);
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: 15px max(25px, calc(50vw - 220px)) 65px 25px;
+  background: var(--bg, #000000);
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.25s ease, visibility 0.25s ease;
+  transition: opacity 0.28s ease, visibility 0.28s ease;
 }
 
 .afis-chat-overlay.open {
@@ -44,27 +44,29 @@
 }
 
 .afis-chat-sheet {
-  width: calc(100vw - max(25px, calc(50vw - 220px)) - 25px);
-  max-width: 445px;
-  height: 70vh;
-  max-height: 540px;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
   background: var(--bg, #000000);
   color: var(--text, #fafafa);
-  border: 1px solid var(--border, #262626);
+  border: none;
   border-radius: 15px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   box-shadow: none;
-  transform-origin: bottom right;
-  transform: scale(0.18) translate(10px, 10px);
+  transform-origin: calc(100% - 45px) calc(100% - 90px);
+  transform: scale(0.08);
   opacity: 0;
-  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, border-radius 0.28s ease;
 }
 
 .afis-chat-overlay.open .afis-chat-sheet {
-  transform: scale(1) translate(0, 0);
+  transform: scale(1);
   opacity: 1;
+  border-radius: 0;
 }
 
 .afis-chat-head {
@@ -234,4 +236,3 @@
   margin: auto;
   padding: 20px;
 }
-
