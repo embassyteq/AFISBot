@@ -1,27 +1,6 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/user_licence.css?v=4" />
-<style>
-  :root {
-    --table-grid-line: rgba(90, 90, 90);
-  }
-  [data-theme="light"],
-  html.light,
-  body.light {
-    --table-grid-line: rgba(90, 90, 90);
-  }
-  .user-grid-head,
-  #userRowsList .user-row {
-    border-bottom: 1px solid var(--table-grid-line);
-  }
-  .user-grid-head {
-    border-top: 1px solid var(--table-grid-line);
-  }
-  .user-grid-head > :not(:last-child),
-  #userRowsList .user-row > :not(:last-child) {
-    border-right: 1px solid var(--table-grid-line);
-  }
-</style>
+<link rel="stylesheet" href="/static/css/user_licence.css?v=5" />
 {% endblock %}
 {% block content %}
 {% if flash_ok %}
