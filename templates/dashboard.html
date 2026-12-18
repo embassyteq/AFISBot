@@ -82,7 +82,7 @@
   {% endif %}
   <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit Risk and Execution</p>
   <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Configure Settings</button>
-  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
+  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.trade_pair or 'TRADE ALL' }} | {{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
 </div>
 
 <hr class="divider" />
@@ -119,19 +119,6 @@
       </div>
     {% endif %}
     <p id="liveBrokerMsg" class="muted" style="font-size: 12px; margin-top: 4px; {% if not ctrader_status_msg %}display:none;{% endif %}">{{ ctrader_status_msg }}</p>
-
-    {% if ctrader_status == "CONNECTED" and not profile.ctrader_is_live %}
-      <div class="grid-2" style="margin-top: 10px;">
-        <form method="post" action="/dashboard/demo-test">
-          <input type="hidden" name="symbol" value="GBPUSD" />
-          <button type="submit" class="btn-secondary" onclick="this.textContent='⏳ Testing GBPUSD...';">🧪 GBPUSD Demo</button>
-        </form>
-        <form method="post" action="/dashboard/demo-test">
-          <input type="hidden" name="symbol" value="XAUUSD" />
-          <button type="submit" class="btn-secondary" onclick="this.textContent='⏳ Testing XAUUSD...';">🧪 XAUUSD Demo</button>
-        </form>
-      </div>
-    {% endif %}
   </div>
   {% if profile.ctrader_account_id and not profile.ctrader_access_token %}
   <p>Last credentials were rejected. Re-enter valid keys.</p>
@@ -278,6 +265,14 @@
       <button type="button" class="icon-btn" onclick="document.getElementById('riskModal').classList.remove('open');">✕</button>
     </div>
     <form method="post" action="/dashboard/risk">
+      <label class="field-label">Trade Pair Selection</label>
+      {% set active_pair = (cfg.trade_pair or 'TRADE ALL') | upper %}
+      <select name="trade_pair">
+        <option value="TRADE ALL" {% if active_pair == 'TRADE ALL' %}selected{% endif %}>TRADE ALL</option>
+        <option value="GBPUSD" {% if active_pair == 'GBPUSD' %}selected{% endif %}>GBPUSD</option>
+        <option value="XAUUSD" {% if active_pair == 'XAUUSD' %}selected{% endif %}>XAUUSD</option>
+      </select>
+
       <label class="field-label">Risk Per Trade [%] [50% Max]</label>
       <input type="number" step="0.1" name="risk_per_trade_pct" value="{{ cfg.risk_per_trade_pct }}" required />
 
