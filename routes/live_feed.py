@@ -19,6 +19,15 @@ from utils.time_zone import format_local_dt, get_user_timezone
 router = APIRouter()
 
 
+def _normalize_trade_pair(value: object) -> str:
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned in ("ALL PAIRS", "TRADE ALL"):
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return cleaned
+    return "All Pairs"
+
+
 def _format_price(symbol: str, val: float) -> str:
     if not val or val <= 0:
         return "-"
@@ -46,7 +55,6 @@ def _calc_floating_pnl(
     else:
         return None
     return round(diff * units * usd_to_acct, 2)
-
 
 def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
     df = cloud.fetch_trades(
@@ -77,7 +85,6 @@ def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
             and not pd.isna(ai_raw)
             else "0%"
         )
-
         rows_out.append(
             {
                 "ticket": int(row.get("ticket") or 0),
@@ -111,7 +118,6 @@ def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
         )
     return rows_out
 
-
 def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
     journal_rows = _build_journal_rows(username, show_all)
     win_rate_label = get_home_win_rate() or "Tracking..."
@@ -143,9 +149,7 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
     last_scan_local = (
         format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
     )
-    trade_pair = str(cfg.get("trade_pair") or "TRADE ALL").strip().upper()
-    if trade_pair not in ("TRADE ALL", "GBPUSD", "XAUUSD"):
-        trade_pair = "TRADE ALL"
+    trade_pair = _normalize_trade_pair(cfg.get("trade_pair"))
 
     return {
         "journal_trades": journal_rows,
@@ -161,7 +165,6 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
             f"{cfg.get('max_open_trades')} Open | "
             f"{cfg.get('daily_loss_limit_pct')}% Daily Loss"
         ),
-
         "ctrader_account_id": str(profile.get("ctrader_account_id") or "Not Configured"),
         "ctrader_mode": "Live" if profile.get("ctrader_is_live") else "Demo",
         "ctrader_status": raw_status,
@@ -170,7 +173,6 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
         "ctrader_last_scan": last_scan_local,
         "ctrader_auto_renew": bool((profile.get("ctrader_refresh_token") or "").strip()),
     }
-
 
 def _build_live_snapshot(
     username: str,
@@ -228,13 +230,12 @@ def _build_live_snapshot(
                 fallback_lots=lots_by_ticket.get(ticket, 0.0),
                 usd_to_acct=usd_rate,
             )
-            if pnl_val is None:
-                pnl_fmt = "$0.00"
-                pnl_cls = ""
-            else:
-                pnl_fmt = f"${pnl_val:+,.2f}"
-                pnl_cls = "tag-win" if pnl_val > 0 else ("tag-loss" if pnl_val < 0 else "")
-
+            pnl_fmt = f"${pnl_val:+,.2f}" if pnl_val is not None else "$0.00"
+            pnl_cls = (
+                "tag-win"
+                if (pnl_val is not None and pnl_val > 0)
+                else ("tag-loss" if (pnl_val is not None and pnl_val < 0) else "")
+            )
             live_rows.append(
                 {
                     "ticket": ticket,
@@ -248,7 +249,6 @@ def _build_live_snapshot(
                     "pnl_cls": pnl_cls,
                 }
             )
-
         final_eq = live_eq if live_eq > 0 else float(meta.get("ctrader_equity") or 0.0)
         return {
             **meta,
@@ -391,7 +391,6 @@ async def get_live_snapshot_once(request: Request, all: str = "0"):
     snap = _build_live_snapshot(username, meta)
     return JSONResponse(snap, headers={"Cache-Control": "no-store"})
 
-
 @router.get("/api/public-live-stream")
 async def stream_public_live(request: Request):
     async def event_generator():
@@ -488,16 +487,13 @@ async def stream_live_trades(request: Request, all: str = "0"):
             while True:
                 if await request.is_disconnected():
                     break
-
                 if meta_ticks == 0:
                     cached_meta = await asyncio.to_thread(
                         _build_cloud_meta, username, show_all
                     )
                 meta_ticks = (meta_ticks + 1) % 5
-
                 snapshot = _build_live_snapshot(username, cached_meta)
                 encoded = json.dumps(snapshot, separators=(",", ":"))
-
                 if encoded != last_payload:
                     last_payload = encoded
                     heartbeat_ticks = 0
@@ -507,7 +503,6 @@ async def stream_live_trades(request: Request, all: str = "0"):
                     if heartbeat_ticks >= 10:
                         heartbeat_ticks = 0
                         yield ": keepalive\n\n"
-
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             return
