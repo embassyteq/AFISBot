@@ -25,6 +25,13 @@ MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
 
 
+def _resolve_active_pairs(trade_pair: object) -> Tuple[str, ...]:
+    cleaned = str(trade_pair or "All Pairs").strip().upper()
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return (cleaned,)
+    return ("GBPUSD", "XAUUSD")
+
+
 class MultiUserCTraderRunner:
     """
     Concurrent, isolated multi-tenant execution manager for AFISBot.
@@ -75,7 +82,9 @@ class MultiUserCTraderRunner:
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
             stale_users = [
-                uname for uname in self.executors if uname not in active_usernames
+                uname
+                for uname in self.executors
+                if uname not in active_usernames
             ]
             for uname in stale_users:
                 ex = self.executors.pop(uname, None)
@@ -314,6 +323,7 @@ class MultiUserCTraderRunner:
             deals = ex.fetch_historical_deals(days=14, timeout=8.0)
             if not deals:
                 return
+
             for r in recent_rows:
                 t_id = int(r.get("ticket") or 0)
                 d_info = deals.get(t_id)
@@ -321,7 +331,10 @@ class MultiUserCTraderRunner:
                     continue
                 real_iso = d_info.get("close_iso") or d_info.get("open_iso")
                 upd_fields = {}
-                if real_iso and str(r.get("created_at") or "")[:19] != real_iso[:19]:
+                if (
+                    real_iso
+                    and str(r.get("created_at") or "")[:19] != real_iso[:19]
+                ):
                     upd_fields["created_at"] = real_iso
                 if d_info.get("pnl") is not None and r.get("pnl") is None:
                     net_p = float(d_info["pnl"])
@@ -348,11 +361,18 @@ class MultiUserCTraderRunner:
         with self._pool_lock:
             for raw_tid, net_pnl in pnl_map.items():
                 tid = int(raw_tid)
-                if tid in self._learned_live_tickets or tid not in self._live_ticket_meta:
+                if (
+                    tid in self._learned_live_tickets
+                    or tid not in self._live_ticket_meta
+                ):
                     continue
                 meta = self._live_ticket_meta.pop(tid)
                 self._learned_live_tickets.add(tid)
-                res_lbl = "TP" if float(net_pnl) > 0 else ("SL" if float(net_pnl) < 0 else "BE")
+                res_lbl = (
+                    "TP"
+                    if float(net_pnl) > 0
+                    else ("SL" if float(net_pnl) < 0 else "BE")
+                )
                 ai_shadow.observe_closed_trade(
                     symbol=meta["symbol"],
                     direction=meta["direction"],
@@ -368,7 +388,9 @@ class MultiUserCTraderRunner:
                 )
                 updated = True
         if updated and hasattr(ai_shadow, "_fit_from_records"):
-            ai_shadow._fit_from_records(list(AFISShadowClassifier._SHARED_SCAN_MEMORY.values()))
+            ai_shadow._fit_from_records(
+                list(AFISShadowClassifier._SHARED_SCAN_MEMORY.values())
+            )
             ai_shadow._save_local_backup()
 
     def _process_single_user(
@@ -395,40 +417,15 @@ class MultiUserCTraderRunner:
                 u.get("telegram_chat_id") or (admin_chat if is_own else "")
             ).strip()
             is_live = bool(u.get("ctrader_is_live", False))
+            active_pairs = _resolve_active_pairs(
+                u.get("trade_pair") or user_cfg.get("trade_pair")
+            )
 
             ex = self._ensure_user_executor(cloud, u, user_cfg)
             if not ex:
                 return open_tickets, pnl_map
 
             self._sync_user_deal_timestamps(cloud, uname, ex)
-
-            raw_msg = str(u.get("ctrader_status_msg") or "")
-            if raw_msg.startswith("DEMO_TEST:"):
-                test_sym = (
-                    "XAUUSD" if "XAUUSD" in raw_msg.upper() else "GBPUSD"
-                )
-                rt = LiveExecutionVerifier(executor=ex).run_demo_roundtrip_test(
-                    symbol=test_sym
-                )
-                if rt.get("ok"):
-                    done_msg = (
-                        f"✅ Demo Test Verified ({rt['broker_symbol']}): "
-                        f"#{rt['ticket']} • {rt['lots']}L @ {rt['entry']} "
-                        f"(SL {rt['sl']} / TP {rt['tp']}) — Closed cleanly"
-                    )
-                else:
-                    done_msg = f"❌ Demo Test Failed ({test_sym}): {rt.get('error')}"
-                self._update_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "CONNECTED",
-                        "ctrader_status_msg": done_msg,
-                        "ctrader_equity": round(float(ex.equity), 2),
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-                return open_tickets, pnl_map
 
             if weekend:
                 self._update_telemetry(
@@ -482,7 +479,7 @@ class MultiUserCTraderRunner:
             )
             latest_prices = {}
             pair_notes = []
-            for symbol in ("GBPUSD", "XAUUSD"):
+            for symbol in active_pairs:
                 m5 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M5, 250)
                 m15 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M15, 250)
                 h1 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.H1, 250)
@@ -494,7 +491,10 @@ class MultiUserCTraderRunner:
                 ai_prob = 0.0
                 feat_arr = None
                 stage_txt = "Syncing broker candles"
-                has_full_bars = all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4))
+                has_full_bars = all(
+                    df is not None and len(df) >= 210
+                    for df in (m5, m15, h1, h4)
+                )
                 if has_full_bars:
                     ev = evaluate_alms_setup(
                         m5, m15, h1, h4, min_rr=min_rr_val, symbol=symbol
@@ -508,7 +508,7 @@ class MultiUserCTraderRunner:
                         ai_prob = float(
                             ai_shadow.score_setup(
                                 m15, h1, h4, sig["rr"],
-                                symbol=symbol, direction=sig["direction"]
+                                symbol=symbol, direction=sig["direction"],
                             ).get("ai_win_prob", 0.0)
                         )
 
@@ -525,157 +525,57 @@ class MultiUserCTraderRunner:
                         or float(sh["entry"])
                     )
                     if risk_d > 0 and broker_spot > 0:
-                        adj_sl = (
-                            (broker_spot - risk_d)
-                            if sh["direction"] == "BUY"
-                            else (broker_spot + risk_d)
-                        )
-                        adj_tp = (
-                            (broker_spot + capped_rr * risk_d)
-                            if sh["direction"] == "BUY"
-                            else (broker_spot - capped_rr * risk_d)
-                        )
-                        sig = {
-                            "direction": sh["direction"],
-                            "entry": float(broker_spot),
-                            "sl": float(adj_sl),
-                            "tp": float(adj_tp),
-                            "rr": capped_rr,
-                            "setup_model": sh.get("setup_model", "SHARED"),
-                        }
+                        adj_sl = (broker_spot - risk_d) if sh["direction"] == "BUY" else (broker_spot + risk_d)
+                        adj_tp = (broker_spot + capped_rr * risk_d) if sh["direction"] == "BUY" else (broker_spot - capped_rr * risk_d)
+                        sig = {"direction": sh["direction"], "entry": float(broker_spot), "sl": float(adj_sl), "tp": float(adj_tp), "rr": capped_rr, "setup_model": sh.get("setup_model", "SHARED")}
                         if has_full_bars:
-                            feat_arr = ai_shadow.extract_features(
-                                m15, h1, h4, capped_rr, direction=sh["direction"]
-                            )
+                            feat_arr = ai_shadow.extract_features(m15, h1, h4, capped_rr, direction=sh["direction"])
                         ai_prob = float(sh.get("ai_prob", 0.0))
 
                 if not sig:
                     pair_notes.append(f"{symbol}: {stage_txt}")
                     continue
 
-                ai_ok, ai_reason = ai_shadow.evaluate_trade_filter(
-                    symbol=symbol,
-                    direction=sig["direction"],
-                    rr_ratio=sig["rr"],
-                    ai_win_prob=ai_prob,
-                    sl=sig["sl"],
-                    tp=sig["tp"],
-                    is_backtest=False,
-                    features=feat_arr,
-                )
+                ai_ok, ai_reason = ai_shadow.evaluate_trade_filter(symbol=symbol, direction=sig["direction"], rr_ratio=sig["rr"], ai_win_prob=ai_prob, sl=sig["sl"], tp=sig["tp"], is_backtest=False, features=feat_arr)
                 if not ai_ok:
                     pair_notes.append(f"{symbol} skipped: {ai_reason}")
                     logging.warning("AI blocked [%s] %s: %s", uname, symbol, ai_reason)
                     continue
 
-                exec_res = verifier.execute_verified_order(
-                    symbol=symbol,
-                    direction=sig["direction"],
-                    stop_loss=sig["sl"],
-                    take_profit=sig["tp"],
-                    risk_pct=guard.risk_per_trade_pct,
-                    username=uname,
-                    rr_ratio=sig["rr"],
-                    ai_win_prob=ai_prob,
-                )
+                exec_res = verifier.execute_verified_order(symbol=symbol, direction=sig["direction"], stop_loss=sig["sl"], take_profit=sig["tp"], risk_pct=guard.risk_per_trade_pct, username=uname, rr_ratio=sig["rr"], ai_win_prob=ai_prob)
                 if not exec_res.get("ok"):
                     err_reason = exec_res.get("error", "Rejected")
                     pair_notes.append(f"{symbol} skipped: {err_reason}")
-                    logging.warning(
-                        "Order skipped [%s] %s (%s): %s",
-                        uname,
-                        symbol,
-                        exec_res.get("stage"),
-                        err_reason,
-                    )
+                    logging.warning("Order skipped [%s] %s (%s): %s", uname, symbol, exec_res.get("stage"), err_reason)
                     continue
 
                 tid = int(exec_res["ticket"])
                 with self._pool_lock:
-                    self._live_ticket_meta[tid] = {
-                        "symbol": symbol,
-                        "direction": sig["direction"],
-                        "entry_time": exec_res.get("open_iso") or datetime.now(timezone.utc).isoformat(),
-                        "entry": exec_res["entry"],
-                        "sl": exec_res["sl"],
-                        "tp": exec_res["tp"],
-                        "rr": sig["rr"],
-                        "setup_model": sig.get("setup_model", ""),
-                        "features": [float(v) for v in feat_arr.flatten()] if feat_arr is not None else None,
-                    }
+                    self._live_ticket_meta[tid] = {"symbol": symbol, "direction": sig["direction"], "entry_time": exec_res.get("open_iso") or datetime.now(timezone.utc).isoformat(), "entry": exec_res["entry"], "sl": exec_res["sl"], "tp": exec_res["tp"], "rr": sig["rr"], "setup_model": sig.get("setup_model", ""), "features": [float(v) for v in feat_arr.flatten()] if feat_arr is not None else None}
 
                 pair_notes.append(f"{symbol}: Placed #{tid} (1:{int(sig['rr'])})")
                 open_tickets.add(tid)
                 if chat_id:
-                    send_telegram_signal(
-                        symbol=symbol,
-                        direction=sig["direction"],
-                        entry=exec_res["entry"],
-                        sl=exec_res["sl"],
-                        tp=exec_res["tp"],
-                        rr=sig["rr"],
-                        lots=exec_res["lots"],
-                        ai_prob=ai_prob,
-                        username=uname,
-                        is_live=is_live,
-                        chat_id=chat_id,
-                    )
+                    send_telegram_signal(symbol=symbol, direction=sig["direction"], entry=exec_res["entry"], sl=exec_res["sl"], tp=exec_res["tp"], rr=sig["rr"], lots=exec_res["lots"], ai_prob=ai_prob, username=uname, is_live=is_live, chat_id=chat_id)
 
-            if latest_prices and ex.open_positions:
-                ex.trail_breakeven_positions(latest_prices)
-
-            status_line = " | ".join(pair_notes) if pair_notes else "Connected • Scanning GBPUSD & XAUUSD"
-            self._update_telemetry(
-                cloud,
-                uname,
-                {
-                    "ctrader_status": "CONNECTED",
-                    "ctrader_status_msg": status_line,
-                    "ctrader_equity": round(float(ex.equity), 2),
-                    "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                },
-            )
+            pair_label = " & ".join(active_pairs)
+            status_line = " | ".join(pair_notes) if pair_notes else f"Connected • Scanning {pair_label}"
+            self._update_telemetry(cloud, uname, {"ctrader_status": "CONNECTED", "ctrader_status_msg": status_line, "ctrader_equity": round(float(ex.equity), 2), "ctrader_last_scan": datetime.now(timezone.utc).isoformat()})
         except Exception as user_err:
             logging.error("User worker error [%s]: %s", uname, user_err)
         finally:
             lock.release()
-
         return open_tickets, pnl_map
 
-    def run_cycle(
-        self,
-        cloud: AFISCloudSync,
-        ai_shadow: AFISShadowClassifier,
-        active_users: List[dict],
-        weekend: bool,
-        admin_chat: str,
-        shared_signals: Optional[dict] = None,
-    ) -> Tuple[set, dict]:
+    def run_cycle(self, cloud: AFISCloudSync, ai_shadow: AFISShadowClassifier, active_users: List[dict], weekend: bool, admin_chat: str, shared_signals: Optional[dict] = None) -> Tuple[set, dict]:
         ai_shadow.train_from_history(cloud)
-        active_names = {u["username"] for u in active_users}
-        self.prune_inactive_users(active_names)
-
+        self.prune_inactive_users({u["username"] for u in active_users})
         all_open_tickets: set = set()
         merged_pnl_map: dict = {}
         if not active_users:
             return all_open_tickets, merged_pnl_map
-
-        worker_count = min(self.max_workers, len(active_users))
-        with ThreadPoolExecutor(
-            max_workers=worker_count, thread_name_prefix="afis-user"
-        ) as pool:
-            futures = {
-                pool.submit(
-                    self._process_single_user,
-                    cloud,
-                    ai_shadow,
-                    u,
-                    weekend,
-                    admin_chat,
-                    shared_signals or {},
-                ): u["username"]
-                for u in active_users
-            }
+        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(active_users)), thread_name_prefix="afis-user") as pool:
+            futures = {pool.submit(self._process_single_user, cloud, ai_shadow, u, weekend, admin_chat, shared_signals or {}): u["username"] for u in active_users}
             for fut in as_completed(futures):
                 uname = futures[fut]
                 try:
@@ -683,8 +583,5 @@ class MultiUserCTraderRunner:
                     all_open_tickets.update(tickets)
                     merged_pnl_map.update(pnl)
                 except Exception as exc:
-                    logging.error(
-                        "Concurrent worker exception [%s]: %s", uname, exc
-                    )
-
+                    logging.error("Concurrent worker exception [%s]: %s", uname, exc)
         return all_open_tickets, merged_pnl_map
