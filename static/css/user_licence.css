@@ -12,7 +12,7 @@ body.light {
   width: 100%;
   height: 45px;
   padding: 0 15px;
-  margin-bottom: 0;
+  margin-bottom: 16px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -31,6 +31,8 @@ body.light {
   grid-template-columns: 1.15fr 1.15fr 0.9fr 64px;
   align-items: stretch;
   gap: 0;
+  border-left: 1px solid var(--table-grid-line);
+  border-right: 1px solid var(--table-grid-line);
   border-bottom: 1px solid var(--table-grid-line);
 }
 
