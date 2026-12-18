@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css?v=6" />
+<link rel="stylesheet" href="/static/css/history_admin.css?v=7" />
 {% endblock %}
 {% block content %}
 {% if flash_ok %}
@@ -12,16 +12,14 @@
 
 <input type="text" class="search-box" id="histSearchInput" placeholder="🔍 Search by username..." oninput="filterHistory()" autocomplete="off" />
 
-<hr class="divider" />
-
 {% if records %}
 <div class="hist-head">
-  <span>No:</span>
-  <span>Action:</span>
-  <span>User:</span>
-  <span>Date:</span>
-  <span>Time:</span>
-  <span>Open:</span>
+  <span>No</span>
+  <span>Action</span>
+  <span>User</span>
+  <span>Date</span>
+  <span>Time</span>
+  <span>Open</span>
 </div>
 
 <div id="histRowsList">
