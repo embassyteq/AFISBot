@@ -82,7 +82,7 @@
   {% endif %}
   <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit Risk and Execution</p>
   <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Configure Settings</button>
-  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.trade_pair or 'TRADE ALL' }} | {{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
+  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.trade_pair or 'All Pairs' }} | {{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
 </div>
 
 <hr class="divider" />
@@ -266,9 +266,9 @@
     </div>
     <form method="post" action="/dashboard/risk">
       <label class="field-label">Trade Pair Selection</label>
-      {% set active_pair = (cfg.trade_pair or 'TRADE ALL') | upper %}
+      {% set active_pair = (cfg.trade_pair or 'All Pairs') | upper %}
       <select name="trade_pair">
-        <option value="TRADE ALL" {% if active_pair == 'TRADE ALL' %}selected{% endif %}>TRADE ALL</option>
+        <option value="All Pairs" {% if active_pair in ('ALL PAIRS', 'TRADE ALL') %}selected{% endif %}>All Pairs</option>
         <option value="GBPUSD" {% if active_pair == 'GBPUSD' %}selected{% endif %}>GBPUSD</option>
         <option value="XAUUSD" {% if active_pair == 'XAUUSD' %}selected{% endif %}>XAUUSD</option>
       </select>
