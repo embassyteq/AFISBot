@@ -174,64 +174,24 @@ def _ny_trading_day(ts: pd.Timestamp) -> str:
 
 def _simulate_bar_exit(tr: dict, m15_bar: pd.Series, m5_slice: pd.DataFrame, spread_cost: float) -> tuple[bool, str, float]:
     """
-    Resolves intra-bar BE, trailing stop, and SL/TP ordering using M5 sub-candles
-    for causal price sequencing. Falls back conservatively to SL-first when sub-bars are absent.
+    Resolves pure SL/TP ordering using M5 sub-candles for causal price
+    sequencing. Falls back conservatively to SL-first when sub-bars are absent.
     """
-    risk_d = tr["risk_dist"]
     sub_bars = m5_slice if (m5_slice is not None and not m5_slice.empty) else pd.DataFrame([m15_bar])
-    has_sub = m5_slice is not None and len(m5_slice) >= 2
 
     for _, sb in sub_bars.iterrows():
         hi = float(sb["high"])
         lo = float(sb["low"])
         if tr["direction"] == "BUY":
-            if has_sub:
-                if lo <= tr["sl"]:
-                    if tr.get("trailed"):
-                        locked_r = max(0.0, (tr["sl"] - tr["entry"]) / risk_d)
-                        return True, "TP", (tr["risk_amt"] * locked_r) - spread_cost
-                    if tr["be_moved"]:
-                        return True, "BE", -spread_cost
-                    return True, "SL", -tr["risk_amt"] - spread_cost
-                if hi >= tr["tp"]:
-                    return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
-                if not tr["be_moved"] and hi >= tr["entry"] + (1.0 * risk_d):
-                    tr["sl"] = tr["entry"] + (0.05 * risk_d)
-                    tr["be_moved"] = True
-                if hi >= tr["entry"] + (1.5 * risk_d):
-                    trail_sl = hi - (1.0 * risk_d)
-                    if trail_sl > tr["sl"]:
-                        tr["sl"] = trail_sl
-                        tr["trailed"] = True
-            else:
-                if lo <= tr["sl"]:
-                    return True, ("BE" if tr["be_moved"] else "SL"), (0.0 if tr["be_moved"] else -tr["risk_amt"]) - spread_cost
-                if hi >= tr["tp"]:
-                    return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
+            if lo <= tr["sl"]:
+                return True, "SL", -tr["risk_amt"] - spread_cost
+            if hi >= tr["tp"]:
+                return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
         else:
-            if has_sub:
-                if hi >= tr["sl"]:
-                    if tr.get("trailed"):
-                        locked_r = max(0.0, (tr["entry"] - tr["sl"]) / risk_d)
-                        return True, "TP", (tr["risk_amt"] * locked_r) - spread_cost
-                    if tr["be_moved"]:
-                        return True, "BE", -spread_cost
-                    return True, "SL", -tr["risk_amt"] - spread_cost
-                if lo <= tr["tp"]:
-                    return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
-                if not tr["be_moved"] and lo <= tr["entry"] - (1.0 * risk_d):
-                    tr["sl"] = tr["entry"] - (0.05 * risk_d)
-                    tr["be_moved"] = True
-                if lo <= tr["entry"] - (1.5 * risk_d):
-                    trail_sl = lo + (1.0 * risk_d)
-                    if trail_sl < tr["sl"]:
-                        tr["sl"] = trail_sl
-                        tr["trailed"] = True
-            else:
-                if hi >= tr["sl"]:
-                    return True, ("BE" if tr["be_moved"] else "SL"), (0.0 if tr["be_moved"] else -tr["risk_amt"]) - spread_cost
-                if lo <= tr["tp"]:
-                    return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
+            if hi >= tr["sl"]:
+                return True, "SL", -tr["risk_amt"] - spread_cost
+            if lo <= tr["tp"]:
+                return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
 
     return False, "", 0.0
 
@@ -269,7 +229,6 @@ def run_mobile_backtest(
     daily_trades_taken = 0
     daily_locked = False
 
-    # Step through EVERY completed M15 candle (cadence = 1)
     for i in range(210, len(m15) - 1):
         ts = m15.index[i]
         next_ts = m15.index[i + 1]
@@ -296,16 +255,9 @@ def run_mobile_backtest(
                 trades.append(tr)
                 if ai_classifier is not None and hasattr(ai_classifier, "observe_closed_trade"):
                     ai_classifier.observe_closed_trade(
-                        symbol=norm_sym,
-                        direction=tr["direction"],
-                        entry_time=str(tr["entry_time"]),
-                        entry=tr["entry"],
-                        sl=tr["sl"],
-                        tp=tr["tp"],
-                        rr=tr["rr"],
-                        pnl=tr["pnl"],
-                        result=res_lbl,
-                        features=tr.get("features"),
+                        symbol=norm_sym, direction=tr["direction"], entry_time=str(tr["entry_time"]),
+                        entry=tr["entry"], sl=tr["sl"], tp=tr["tp"], rr=tr["rr"],
+                        pnl=tr["pnl"], result=res_lbl, features=tr.get("features"),
                         setup_model=tr.get("setup_model", ""),
                     )
             else:
@@ -313,80 +265,35 @@ def run_mobile_backtest(
         open_trades = still_open
 
         if cap_dd_pct > 0 and day_start_bal > 0:
-            unrealized = 0.0
             close_px = float(bar["close"])
-            for tr in open_trades:
-                move_r = ((close_px - tr["entry"]) if tr["direction"] == "BUY" else (tr["entry"] - close_px)) / tr["risk_dist"]
-                unrealized += tr["risk_amt"] * move_r
-            eq_dd_pct = ((day_start_bal - (balance + unrealized)) / day_start_bal) * 100.0
-            if eq_dd_pct >= cap_dd_pct:
+            unrealized = sum(
+                tr["risk_amt"] * (((close_px - tr["entry"]) if tr["direction"] == "BUY" else (tr["entry"] - close_px)) / tr["risk_dist"])
+                for tr in open_trades
+            )
+            if ((day_start_bal - (balance + unrealized)) / day_start_bal) * 100.0 >= cap_dd_pct:
                 daily_locked = True
 
-        if (
-            eff_risk_pct <= 0
-            or cap_daily <= 0
-            or cap_open <= 0
-            or daily_locked
-            or daily_trades_taken >= cap_daily
-            or len(open_trades) >= cap_open
-        ):
+        if eff_risk_pct <= 0 or cap_daily <= 0 or cap_open <= 0 or daily_locked or daily_trades_taken >= cap_daily or len(open_trades) >= cap_open:
             continue
 
-        m15_win = m15.iloc[: i + 2].tail(240)
-        h1_win = h1.loc[:ts].tail(240)
-        h4_win = h4.loc[:ts].tail(240)
-        m5_win = m5.loc[:ts].tail(80)
-
-        res = evaluate_alms_setup(m5_win, m15_win, h1_win, h4_win, min_rr=min_rr, symbol=norm_sym)
-        sig = res.get("signal")
+        m15_win, h1_win, h4_win, m5_win = m15.iloc[: i + 2].tail(240), h1.loc[:ts].tail(240), h4.loc[:ts].tail(240), m5.loc[:ts].tail(80)
+        sig = evaluate_alms_setup(m5_win, m15_win, h1_win, h4_win, min_rr=min_rr, symbol=norm_sym).get("signal")
         if sig:
             sig_id = (norm_sym, sig.get("setup_model", ""), sig["direction"], str(sig["sweep_time"]), trade_day)
             if sig_id in taken_signals:
                 continue
-
-            feat_arr = None
-            feat_list = None
+            feat_arr, feat_list = None, None
             if ai_classifier is not None:
                 bar_dt = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else None
-                feat_arr = ai_classifier.extract_features(
-                    m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt, direction=sig["direction"]
-                )
+                feat_arr = ai_classifier.extract_features(m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt, direction=sig["direction"])
                 feat_list = [float(v) for v in feat_arr.flatten()]
-                sc = ai_classifier.score_setup(
-                    m15_win, h1_win, h4_win, sig["rr"],
-                    bar_time=bar_dt, symbol=norm_sym, direction=sig["direction"]
-                )
-                ok_ai, _ = ai_classifier.evaluate_trade_filter(
-                    norm_sym,
-                    sig["direction"],
-                    sig["rr"],
-                    sc["ai_win_prob"],
-                    bar_time=bar_dt,
-                    sl=sig["sl"],
-                    tp=sig["tp"],
-                    is_backtest=True,
-                    features=feat_arr,
-                )
+                sc = ai_classifier.score_setup(m15_win, h1_win, h4_win, sig["rr"], bar_time=bar_dt, symbol=norm_sym, direction=sig["direction"])
+                ok_ai, _ = ai_classifier.evaluate_trade_filter(norm_sym, sig["direction"], sig["rr"], sc["ai_win_prob"], bar_time=bar_dt, sl=sig["sl"], tp=sig["tp"], is_backtest=True, features=feat_arr)
                 if not ok_ai:
                     continue
-
             taken_signals.add(sig_id)
             daily_trades_taken += 1
-            open_trades.append({
-                "entry_time": ts,
-                "direction": sig["direction"],
-                "entry": sig["entry"],
-                "sl": sig["sl"],
-                "tp": sig["tp"],
-                "rr": sig["rr"],
-                "setup_model": sig.get("setup_model", ""),
-                "session": sig.get("session", ""),
-                "features": feat_list,
-                "risk_dist": sig["risk_dist"],
-                "be_moved": False,
-                "trailed": False,
-                "risk_amt": balance * (eff_risk_pct / 100.0),
-            })
+            open_trades.append({"entry_time": ts, "direction": sig["direction"], "entry": sig["entry"], "sl": sig["sl"], "tp": sig["tp"], "rr": sig["rr"], "setup_model": sig.get("setup_model", ""), "session": sig.get("session", ""), "features": feat_list, "risk_dist": sig["risk_dist"], "risk_amt": balance * (eff_risk_pct / 100.0)})
 
     if trades:
         df_out = pd.DataFrame(trades).sort_values("entry_time").reset_index(drop=True)
@@ -394,3 +301,4 @@ def run_mobile_backtest(
             ai_classifier.learn_from_backtest(norm_sym, df_out, cloud=cloud)
         return df_out, balance
     return pd.DataFrame(trades), balance
+
