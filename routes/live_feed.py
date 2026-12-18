@@ -11,6 +11,7 @@ from execution.runner_registry import get_active_runner
 from routes.dash_render import (
     _compute_trade_rr_display,
     _extract_trade_date,
+    _filter_status_msg_by_pair,
     _format_journal_result,
 )
 from routes.shared import cloud, get_current_user, get_home_win_rate
@@ -147,6 +148,9 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
         format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
     )
     trade_pair = _normalize_trade_pair(cfg.get("trade_pair"))
+    filtered_msg = _filter_status_msg_by_pair(
+        str(profile.get("ctrader_status_msg") or ""), trade_pair
+    )
 
     return {
         "journal_trades": journal_rows,
@@ -165,7 +169,7 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
         "ctrader_account_id": str(profile.get("ctrader_account_id") or "Not Configured"),
         "ctrader_mode": "Live" if profile.get("ctrader_is_live") else "Demo",
         "ctrader_status": raw_status,
-        "ctrader_status_msg": str(profile.get("ctrader_status_msg") or ""),
+        "ctrader_status_msg": filtered_msg,
         "ctrader_equity": round(float(profile.get("ctrader_equity") or 0.0), 2),
         "ctrader_last_scan": last_scan_local,
         "ctrader_auto_renew": bool((profile.get("ctrader_refresh_token") or "").strip()),
@@ -214,7 +218,7 @@ def _build_live_snapshot(
             )
             init_r = float(init_risks.get(ticket) or abs(entry - sl))
             rr_val = (
-                round(abs(tp - entry) / init_r, 1)
+                round(abs(tp - entry) / init_r, 2)
                 if init_r > 0 and tp > 0
                 else 0.0
             )
@@ -390,8 +394,7 @@ async def get_live_snapshot_once(request: Request, all: str = "0"):
 @router.get("/api/public-live-stream")
 async def stream_public_live(request: Request):
     async def event_generator():
-        last_payload = ""
-        heartbeat_ticks = 0
+        last_payload, heartbeat_ticks = "", 0
         try:
             while True:
                 if await request.is_disconnected():
@@ -399,8 +402,7 @@ async def stream_public_live(request: Request):
                 wr = await asyncio.to_thread(get_home_win_rate)
                 encoded = json.dumps({"win_rate_label": wr or "Tracking..."}, separators=(",", ":"))
                 if encoded != last_payload:
-                    last_payload = encoded
-                    heartbeat_ticks = 0
+                    last_payload, heartbeat_ticks = encoded, 0
                     yield f"data: {encoded}\n\n"
                 else:
                     heartbeat_ticks += 1
@@ -418,8 +420,7 @@ async def stream_admin_live(request: Request):
     if not user or not user.get("is_owner"):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     async def event_generator():
-        last_payload = ""
-        heartbeat_ticks = 0
+        last_payload, heartbeat_ticks = "", 0
         try:
             while True:
                 if await request.is_disconnected():
@@ -427,8 +428,7 @@ async def stream_admin_live(request: Request):
                 snap = await asyncio.to_thread(_build_admin_cluster_snapshot)
                 encoded = json.dumps(snap, separators=(",", ":"))
                 if encoded != last_payload:
-                    last_payload = encoded
-                    heartbeat_ticks = 0
+                    last_payload, heartbeat_ticks = encoded, 0
                     yield f"data: {encoded}\n\n"
                 else:
                     heartbeat_ticks += 1
@@ -446,13 +446,9 @@ async def stream_live_trades(request: Request, all: str = "0"):
     if not user:
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     username = str(user["username"])
-    is_own = bool(user.get("is_owner", False))
-    show_all = is_own and (all == "1")
+    show_all = bool(user.get("is_owner", False)) and (all == "1")
     async def event_generator():
-        last_payload = ""
-        heartbeat_ticks = 0
-        meta_ticks = 0
-        cached_meta: Dict[str, Any] = {}
+        last_payload, heartbeat_ticks, meta_ticks, cached_meta = "", 0, 0, {}
         try:
             while True:
                 if await request.is_disconnected():
@@ -463,8 +459,7 @@ async def stream_live_trades(request: Request, all: str = "0"):
                 snapshot = _build_live_snapshot(username, cached_meta)
                 encoded = json.dumps(snapshot, separators=(",", ":"))
                 if encoded != last_payload:
-                    last_payload = encoded
-                    heartbeat_ticks = 0
+                    last_payload, heartbeat_ticks = encoded, 0
                     yield f"data: {encoded}\n\n"
                 else:
                     heartbeat_ticks += 1
@@ -475,4 +470,3 @@ async def stream_live_trades(request: Request, all: str = "0"):
         except asyncio.CancelledError:
             return
     return StreamingResponse(event_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
-
