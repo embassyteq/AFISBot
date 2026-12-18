@@ -23,6 +23,14 @@ from utils.telegram_alert import send_telegram_signal
 RENEW_WINDOW_SECONDS = 5 * 86400
 MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
+ALLOWED_TRADE_PAIRS = ("TRADE ALL", "GBPUSD", "XAUUSD")
+
+
+def _resolve_active_pairs(trade_pair: object) -> Tuple[str, ...]:
+    cleaned = str(trade_pair or "TRADE ALL").strip().upper()
+    if cleaned not in ALLOWED_TRADE_PAIRS or cleaned == "TRADE ALL":
+        return ("GBPUSD", "XAUUSD")
+    return (cleaned,)
 
 
 class MultiUserCTraderRunner:
@@ -395,40 +403,15 @@ class MultiUserCTraderRunner:
                 u.get("telegram_chat_id") or (admin_chat if is_own else "")
             ).strip()
             is_live = bool(u.get("ctrader_is_live", False))
+            active_pairs = _resolve_active_pairs(
+                u.get("trade_pair") or user_cfg.get("trade_pair")
+            )
 
             ex = self._ensure_user_executor(cloud, u, user_cfg)
             if not ex:
                 return open_tickets, pnl_map
 
             self._sync_user_deal_timestamps(cloud, uname, ex)
-
-            raw_msg = str(u.get("ctrader_status_msg") or "")
-            if raw_msg.startswith("DEMO_TEST:"):
-                test_sym = (
-                    "XAUUSD" if "XAUUSD" in raw_msg.upper() else "GBPUSD"
-                )
-                rt = LiveExecutionVerifier(executor=ex).run_demo_roundtrip_test(
-                    symbol=test_sym
-                )
-                if rt.get("ok"):
-                    done_msg = (
-                        f"✅ Demo Test Verified ({rt['broker_symbol']}): "
-                        f"#{rt['ticket']} • {rt['lots']}L @ {rt['entry']} "
-                        f"(SL {rt['sl']} / TP {rt['tp']}) — Closed cleanly"
-                    )
-                else:
-                    done_msg = f"❌ Demo Test Failed ({test_sym}): {rt.get('error')}"
-                self._update_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "CONNECTED",
-                        "ctrader_status_msg": done_msg,
-                        "ctrader_equity": round(float(ex.equity), 2),
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-                return open_tickets, pnl_map
 
             if weekend:
                 self._update_telemetry(
@@ -482,7 +465,7 @@ class MultiUserCTraderRunner:
             )
             latest_prices = {}
             pair_notes = []
-            for symbol in ("GBPUSD", "XAUUSD"):
+            for symbol in active_pairs:
                 m5 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M5, 250)
                 m15 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M15, 250)
                 h1 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.H1, 250)
@@ -621,10 +604,11 @@ class MultiUserCTraderRunner:
                         chat_id=chat_id,
                     )
 
-            if latest_prices and ex.open_positions:
+            if ex.open_positions:
                 ex.trail_breakeven_positions(latest_prices)
 
-            status_line = " | ".join(pair_notes) if pair_notes else "Connected • Scanning GBPUSD & XAUUSD"
+            pair_label = " & ".join(active_pairs)
+            status_line = " | ".join(pair_notes) if pair_notes else f"Connected • Scanning {pair_label}"
             self._update_telemetry(
                 cloud,
                 uname,
