@@ -1,27 +1,6 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/history_admin.css?v=5" />
-<style>
-  :root {
-    --table-grid-line: rgba(90, 90, 90);
-  }
-  [data-theme="light"],
-  html.light,
-  body.light {
-    --table-grid-line: rgba(90, 90, 90);
-  }
-  .hist-head,
-  #histRowsList .hist-row {
-    border-bottom: 1px solid var(--table-grid-line);
-  }
-  .hist-head {
-    border-top: 1px solid var(--table-grid-line);
-  }
-  .hist-head > :not(:last-child),
-  #histRowsList .hist-row > :not(:last-child) {
-    border-right: 1px solid var(--table-grid-line);
-  }
-</style>
+<link rel="stylesheet" href="/static/css/history_admin.css?v=6" />
 {% endblock %}
 {% block content %}
 {% if flash_ok %}
