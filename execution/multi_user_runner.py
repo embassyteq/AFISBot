@@ -23,14 +23,16 @@ from utils.telegram_alert import send_telegram_signal
 RENEW_WINDOW_SECONDS = 5 * 86400
 MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
-ALLOWED_TRADE_PAIRS = ("TRADE ALL", "GBPUSD", "XAUUSD")
+ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
 
 
 def _resolve_active_pairs(trade_pair: object) -> Tuple[str, ...]:
-    cleaned = str(trade_pair or "TRADE ALL").strip().upper()
-    if cleaned not in ALLOWED_TRADE_PAIRS or cleaned == "TRADE ALL":
+    cleaned = str(trade_pair or "All Pairs").strip().upper()
+    if cleaned in ("ALL PAIRS", "TRADE ALL"):
         return ("GBPUSD", "XAUUSD")
-    return (cleaned,)
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return (cleaned,)
+    return ("GBPUSD", "XAUUSD")
 
 
 class MultiUserCTraderRunner:
