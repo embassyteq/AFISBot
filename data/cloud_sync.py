@@ -7,6 +7,15 @@ try:
 except ImportError:
     create_client = None
 
+ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
+
+def _normalize_trade_pair(value: object) -> str:
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned == "ALL PAIRS":
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return cleaned
+    return "All Pairs"
 
 class AFISCloudSync:
     def __init__(self, url: Optional[str] = None, key: Optional[str] = None):
@@ -51,6 +60,7 @@ class AFISCloudSync:
     def get_user_settings(self, username: str) -> dict:
         default = {
             "bot_running": True,
+            "trade_pair": "All Pairs",
             "risk_per_trade_pct": 0.0,
             "min_rr": 0.0,
             "max_daily_trades": 0,
@@ -68,6 +78,7 @@ class AFISCloudSync:
 
             return {
                 "bot_running": bool(rec.get("bot_running", True)) if rec.get("bot_running") is not None else True,
+                "trade_pair": _normalize_trade_pair(rec.get("trade_pair")),
                 "risk_per_trade_pct": float(rec.get("risk_per_trade_pct") if rec.get("risk_per_trade_pct") is not None else 0.0),
                 "min_rr": float(rec.get("min_rr") if rec.get("min_rr") is not None else 0.0),
                 "max_daily_trades": int(rec.get("max_daily_trades") if rec.get("max_daily_trades") is not None else 0),
@@ -82,16 +93,19 @@ class AFISCloudSync:
         if not self.client or not username:
             return
         try:
+            clean_settings = dict(settings)
+            if "trade_pair" in clean_settings:
+                clean_settings["trade_pair"] = _normalize_trade_pair(clean_settings["trade_pair"])
             existing = self.client.table("afis_users").select("username").eq("username", username).execute()
             if existing.data and len(existing.data) > 0:
-                self.client.table("afis_users").update(settings).eq("username", username).execute()
+                self.client.table("afis_users").update(clean_settings).eq("username", username).execute()
             else:
                 payload = {
                     "username": username,
                     "password_hash": "ADMIN_BYPASS" if is_owner else "PENDING",
                     "is_owner": is_owner,
                     "license_active": True,
-                    **settings,
+                    **clean_settings,
                 }
                 self.client.table("afis_users").upsert(payload).execute()
             self.last_error = ""
