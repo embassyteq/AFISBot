@@ -7,12 +7,16 @@ try:
 except ImportError:
     create_client = None
 
-ALLOWED_TRADE_PAIRS = ("TRADE ALL", "GBPUSD", "XAUUSD")
+ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
 
 
 def _normalize_trade_pair(value: object) -> str:
-    cleaned = str(value or "TRADE ALL").strip().upper()
-    return cleaned if cleaned in ALLOWED_TRADE_PAIRS else "TRADE ALL"
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned in ("ALL PAIRS", "TRADE ALL"):
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return cleaned
+    return "All Pairs"
 
 
 class AFISCloudSync:
@@ -58,7 +62,7 @@ class AFISCloudSync:
     def get_user_settings(self, username: str) -> dict:
         default = {
             "bot_running": True,
-            "trade_pair": "TRADE ALL",
+            "trade_pair": "All Pairs",
             "risk_per_trade_pct": 0.0,
             "min_rr": 0.0,
             "max_daily_trades": 0,
