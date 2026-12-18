@@ -119,7 +119,6 @@ def _classify_market_bias(
         return "BULLISH", h4_state, h1_state, range_pos
     if h4_bear and h1_state == "RANGING":
         return "BEARISH", h4_state, h1_state, range_pos
-
     return "RANGING", h4_state, h1_state, range_pos
 
 def _track_session_levels(m15_c: pd.DataFrame) -> list[LiquidityLevel]:
@@ -278,7 +277,6 @@ def _detect_m15_trigger(
     recent = m15_c.tail(8)
     prior_hist = m15_c.iloc[:-8]
     last_close = float(recent["close"].iloc[-1])
-
     min_penetration = max(0.20, 0.08 * atr_m15)
     candidates: list[tuple[float, str, str, float, pd.Timestamp, str, float]] = []
     completed_levels = [lv for lv in liq["LEVELS"] if lv.status == "COMPLETED"]
@@ -297,9 +295,7 @@ def _detect_m15_trigger(
             has_room, room = _has_opposing_room("BUY", last_close, atr_m15, liq)
             if not has_room or (lv.price - sweep_extreme) > 2.8 * atr_m15:
                 continue
-            reclaim_strength = (last_close - lv.price) / atr_m15
-            bias_bonus = 0.35 if bias == "BULLISH" else 0.0
-            score = lv.weight + bias_bonus + min(0.5, reclaim_strength) + min(0.4, room / (4.0 * atr_m15))
+            score = lv.weight + (0.35 if bias == "BULLISH" else 0.0) + min(0.5, (last_close - lv.price) / atr_m15) + min(0.4, room / (4.0 * atr_m15))
             candidates.append((score, "BUY", f"LBMST_{lv.source}_SWEEP_REVERSAL", sweep_extreme, sweep_ts, f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}", lv.price))
 
         elif lv.side == "BSL" and bias in ("BEARISH", "RANGING") and range_pos >= 0.38:
@@ -315,9 +311,7 @@ def _detect_m15_trigger(
             has_room, room = _has_opposing_room("SELL", last_close, atr_m15, liq)
             if not has_room or (sweep_extreme - lv.price) > 2.8 * atr_m15:
                 continue
-            reclaim_strength = (lv.price - last_close) / atr_m15
-            bias_bonus = 0.35 if bias == "BEARISH" else 0.0
-            score = lv.weight + bias_bonus + min(0.5, reclaim_strength) + min(0.4, room / (4.0 * atr_m15))
+            score = lv.weight + (0.35 if bias == "BEARISH" else 0.0) + min(0.5, (lv.price - last_close) / atr_m15) + min(0.4, room / (4.0 * atr_m15))
             candidates.append((score, "SELL", f"LBMST_{lv.source}_SWEEP_REVERSAL", sweep_extreme, sweep_ts, f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}", lv.price))
 
     session_levels = [lv for lv in completed_levels if lv.source in ("ASIA", "LONDON", "NEW_YORK", "PREV_DAY")]
@@ -359,221 +353,115 @@ def _detect_m15_trigger(
 
     candidates.sort(key=lambda item: item[0], reverse=True)
     _, best_dir, best_model, best_extreme, best_ts, best_dedup, best_lvl = candidates[0]
-    return best_dir, best_model, best_extreme, best_ts, best_dedup, best_lvl
+    zone_bucket = int(round(best_lvl / 1.50))
+    return best_dir, best_model, best_extreme, best_ts, f"XAU_{best_dir}_Z{zone_bucket}", best_lvl
 
-def _select_structural_sl(
-    direction: str,
-    entry: float,
-    m15_sweep: float,
-    m5_swing: float,
-    atr_m5: float,
-) -> tuple[float | None, float, str]:
+def _select_structural_sl(direction: str, entry: float, m15_sweep: float, m5_swing: float, atr_m5: float) -> tuple[float | None, float, str]:
     buf = round(max(0.20, 0.18 * atr_m5), 2)
-
     if direction == "BUY":
-        cand_m5 = round(m5_swing - buf, 2)
-        dist_m5 = round(entry - cand_m5, 2)
-        cand_m15 = round(m15_sweep - buf, 2)
-        dist_m15 = round(entry - cand_m15, 2)
-
+        cand_m5, cand_m15 = round(m5_swing - buf, 2), round(m15_sweep - buf, 2)
+        dist_m5, dist_m15 = round(entry - cand_m5, 2), round(entry - cand_m15, 2)
         if 1.20 <= dist_m5 <= MAX_SL_DOLLARS:
-            final_dist = max(MIN_SL_DOLLARS, dist_m5)
-            return round(entry - final_dist, 2), round(final_dist, 2), "M5_SWING"
+            fd = max(MIN_SL_DOLLARS, dist_m5)
+            return round(entry - fd, 2), round(fd, 2), "M5_SWING"
         if 1.20 <= dist_m15 <= MAX_SL_DOLLARS:
-            final_dist = max(MIN_SL_DOLLARS, dist_m15)
-            return round(entry - final_dist, 2), round(final_dist, 2), "M15_SWEEP"
+            fd = max(MIN_SL_DOLLARS, dist_m15)
+            return round(entry - fd, 2), round(fd, 2), "M15_SWEEP"
         return None, dist_m5, "OUT_OF_RANGE"
-
-    cand_m5 = round(m5_swing + buf, 2)
-    dist_m5 = round(cand_m5 - entry, 2)
-    cand_m15 = round(m15_sweep + buf, 2)
-    dist_m15 = round(cand_m15 - entry, 2)
-
+    cand_m5, cand_m15 = round(m5_swing + buf, 2), round(m15_sweep + buf, 2)
+    dist_m5, dist_m15 = round(cand_m5 - entry, 2), round(cand_m15 - entry, 2)
     if 1.20 <= dist_m5 <= MAX_SL_DOLLARS:
-        final_dist = max(MIN_SL_DOLLARS, dist_m5)
-        return round(entry + final_dist, 2), round(final_dist, 2), "M5_SWING"
+        fd = max(MIN_SL_DOLLARS, dist_m5)
+        return round(entry + fd, 2), round(fd, 2), "M5_SWING"
     if 1.20 <= dist_m15 <= MAX_SL_DOLLARS:
-        final_dist = max(MIN_SL_DOLLARS, dist_m15)
-        return round(entry + final_dist, 2), round(final_dist, 2), "M15_SWEEP"
+        fd = max(MIN_SL_DOLLARS, dist_m15)
+        return round(entry + fd, 2), round(fd, 2), "M15_SWEEP"
     return None, dist_m5, "OUT_OF_RANGE"
 
-def _detect_m5_entry(
-    m5: pd.DataFrame,
-    direction: str,
-    m15_sweep_extreme: float,
-    sweep_ts: pd.Timestamp | None = None,
-) -> dict | None:
+def _detect_m5_entry(m5: pd.DataFrame, direction: str, m15_sweep_extreme: float, sweep_ts: pd.Timestamp | None = None) -> dict | None:
     m5_c = _completed(m5).tail(60).copy()
     if len(m5_c) < 20:
         return None
-
     m5_c["atr"] = _compute_atr(m5_c, 14)
     atr_now = float(m5_c["atr"].iloc[-1])
     if np.isnan(atr_now) or atr_now <= 0:
         return None
-
     earliest_pos = 4
     if sweep_ts is not None and isinstance(m5_c.index, pd.DatetimeIndex):
         after_sweep = np.where(m5_c.index >= sweep_ts)[0]
         if len(after_sweep) < 4:
             return None
         earliest_pos = max(4, int(after_sweep[0]))
-
-    start_idx = max(earliest_pos, len(m5_c) - 22)
-    for idx in range(len(m5_c) - 4, start_idx - 1, -1):
+    for idx in range(len(m5_c) - 4, max(earliest_pos, len(m5_c) - 22) - 1, -1):
         c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
-        body = abs(float(c2["close"]) - float(c2["open"]))
-        rng = float(c2["high"]) - float(c2["low"])
+        body, rng = abs(float(c2["close"]) - float(c2["open"])), float(c2["high"]) - float(c2["low"])
         c2_atr = float(c2["atr"]) if not np.isnan(c2["atr"]) else atr_now
         if rng <= 0 or body < 1.00 * c2_atr or (body / rng) < 0.56:
             continue
-
         prior_window = m5_c.iloc[max(0, idx - 6) : idx + 1]
-        if direction == "BUY":
-            internal_hi = float(prior_window["high"].max())
-            if (
-                c2["close"] > c2["open"]
-                and float(c2["close"]) > internal_hi
-                and float(c3["low"]) > float(c1["high"])
-            ):
-                fvg_lo, fvg_hi = float(c1["high"]), float(c3["low"])
-                if (fvg_hi - fvg_lo) < 0.16 * atr_now:
-                    continue
-                after = m5_c.iloc[idx + 2 :]
-                local_lo = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
-                if after["low"].min() < local_lo or after["close"].min() < fvg_lo:
-                    continue
-                retest_win = after.iloc[:5]
-                has_bull_reject = bool((retest_win["close"] > retest_win["open"]).any())
-                if float(retest_win["low"].min()) <= fvg_hi and has_bull_reject:
-                    mid = round((fvg_lo + fvg_hi) / 2.0, 2)
-                    sl, sl_dist, anchor_src = _select_structural_sl(
-                        "BUY", mid, m15_sweep_extreme, local_lo, atr_now
-                    )
-                    if sl is not None:
-                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.2f}-{fvg_hi:.2f}"}
-
-        elif direction == "SELL":
-            internal_lo = float(prior_window["low"].min())
-            if (
-                c2["close"] < c2["open"]
-                and float(c2["close"]) < internal_lo
-                and float(c3["high"]) < float(c1["low"])
-            ):
-                fvg_lo, fvg_hi = float(c3["high"]), float(c1["low"])
-                if (fvg_hi - fvg_lo) < 0.16 * atr_now:
-                    continue
-                after = m5_c.iloc[idx + 2 :]
-                local_hi = float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
-                if after["high"].max() > local_hi or after["close"].max() > fvg_hi:
-                    continue
-                retest_win = after.iloc[:5]
-                has_bear_reject = bool((retest_win["close"] < retest_win["open"]).any())
-                if float(retest_win["high"].max()) >= fvg_lo and has_bear_reject:
-                    mid = round((fvg_lo + fvg_hi) / 2.0, 2)
-                    sl, sl_dist, anchor_src = _select_structural_sl(
-                        "SELL", mid, m15_sweep_extreme, local_hi, atr_now
-                    )
-                    if sl is not None:
-                        return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.2f}-{fvg_hi:.2f}"}
+        if direction == "BUY" and c2["close"] > c2["open"] and float(c2["close"]) > float(prior_window["high"].max()) and float(c3["low"]) > float(c1["high"]):
+            fvg_lo, fvg_hi = float(c1["high"]), float(c3["low"])
+            if (fvg_hi - fvg_lo) < 0.16 * atr_now:
+                continue
+            after, local_lo = m5_c.iloc[idx + 2 :], float(m5_c.iloc[max(0, idx - 3) : idx + 2]["low"].min())
+            if after["low"].min() < local_lo or after["close"].min() < fvg_lo:
+                continue
+            retest_win = after.iloc[:5]
+            if float(retest_win["low"].min()) <= fvg_hi and bool((retest_win["close"] > retest_win["open"]).any()):
+                mid = round((fvg_lo + fvg_hi) / 2.0, 2)
+                sl, sl_dist, anchor_src = _select_structural_sl("BUY", mid, m15_sweep_extreme, local_lo, atr_now)
+                if sl is not None:
+                    return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.2f}-{fvg_hi:.2f}"}
+        elif direction == "SELL" and c2["close"] < c2["open"] and float(c2["close"]) < float(prior_window["low"].min()) and float(c3["high"]) < float(c1["low"]):
+            fvg_lo, fvg_hi = float(c3["high"]), float(c1["low"])
+            if (fvg_hi - fvg_lo) < 0.16 * atr_now:
+                continue
+            after, local_hi = m5_c.iloc[idx + 2 :], float(m5_c.iloc[max(0, idx - 3) : idx + 2]["high"].max())
+            if after["high"].max() > local_hi or after["close"].max() > fvg_hi:
+                continue
+            retest_win = after.iloc[:5]
+            if float(retest_win["high"].max()) >= fvg_lo and bool((retest_win["close"] < retest_win["open"]).any()):
+                mid = round((fvg_lo + fvg_hi) / 2.0, 2)
+                sl, sl_dist, anchor_src = _select_structural_sl("SELL", mid, m15_sweep_extreme, local_hi, atr_now)
+                if sl is not None:
+                    return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.2f}-{fvg_hi:.2f}"}
     return None
 
-def _select_discrete_rr(
-    direction: str,
-    entry: float,
-    risk_dist: float,
-    min_rr: float,
-    liq: dict[str, object],
-) -> tuple[float, float]:
-    capped_max = max(2, min(int(math.floor(float(min_rr or 2.0) + 1e-9)), 5))
-    allowed_tiers = list(range(2, capped_max + 1))
-
+def _select_discrete_rr(direction: str, entry: float, risk_dist: float, min_rr: float, liq: dict[str, object]) -> tuple[float, float]:
+    allowed_tiers = list(range(2, max(2, min(int(math.floor(float(min_rr or 2.0) + 1e-9)), 5)) + 1))
     if direction == "BUY":
         opposing = [lvl for lvl in liq["BSL"] if lvl > entry + (2.0 * risk_dist)]
-        nearest_liq = min(opposing) if opposing else None
-        chosen = allowed_tiers[0]
+        nearest_liq, chosen = (min(opposing) if opposing else None), allowed_tiers[0]
         for tier in allowed_tiers:
-            target = entry + tier * risk_dist
-            if nearest_liq is None or target <= nearest_liq * 1.0005:
+            if nearest_liq is None or (entry + tier * risk_dist) <= nearest_liq * 1.0005:
                 chosen = tier
             else:
                 break
         return float(chosen), round(entry + chosen * risk_dist, 2)
-
     opposing = [lvl for lvl in liq["SSL"] if lvl < entry - (2.0 * risk_dist)]
-    nearest_liq = max(opposing) if opposing else None
-    chosen = allowed_tiers[0]
+    nearest_liq, chosen = (max(opposing) if opposing else None), allowed_tiers[0]
     for tier in allowed_tiers:
-        target = entry - tier * risk_dist
-        if nearest_liq is None or target >= nearest_liq * 0.9995:
+        if nearest_liq is None or (entry - tier * risk_dist) >= nearest_liq * 0.9995:
             chosen = tier
         else:
             break
     return float(chosen), round(entry - chosen * risk_dist, 2)
 
-def evaluate_xauusd_setup(
-    m5: pd.DataFrame,
-    m15: pd.DataFrame,
-    h1: pd.DataFrame,
-    h4: pd.DataFrame,
-    min_rr: float = 2.0,
-) -> dict:
+def evaluate_xauusd_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, min_rr: float = 2.0) -> dict:
     bias, h4_state, h1_state, range_pos = _classify_market_bias(h4, h1)
     liq = _map_liquidity(h4, h1, m15)
-
-    direction, setup_model, sweep_lvl, sweep_ts, dedup_tag, liq_lvl = _detect_m15_trigger(
-        m15, bias, range_pos, liq
-    )
+    direction, setup_model, sweep_lvl, sweep_ts, dedup_tag, liq_lvl = _detect_m15_trigger(m15, bias, range_pos, liq)
     if not direction or not setup_model or sweep_lvl is None:
-        return {
-            "signal": None,
-            "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting XAUUSD session sweep/retest",
-            "h4": h4_state,
-            "h1": h1_state,
-        }
-
+        return {"signal": None, "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting XAUUSD session sweep/retest", "h4": h4_state, "h1": h1_state}
     m5_setup = _detect_m5_entry(m5, direction, sweep_lvl, sweep_ts=sweep_ts)
     if not m5_setup:
-        return {
-            "signal": None,
-            "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG & $1.80–$5.50 SL",
-            "h4": h4_state,
-            "h1": h1_state,
-        }
-
-    entry = m5_setup["entry"]
-    stop_loss = m5_setup["sl"]
-    sl_distance = m5_setup["sl_dist"]
-    anchor_src = m5_setup["anchor_src"]
-
-    rr_tier, take_profit = _select_discrete_rr(
-        direction, entry, sl_distance, min_rr, liq
-    )
+        return {"signal": None, "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG & $1.80–$5.50 SL", "h4": h4_state, "h1": h1_state}
+    entry, stop_loss, sl_distance, anchor_src = m5_setup["entry"], m5_setup["sl"], m5_setup["sl_dist"], m5_setup["anchor_src"]
+    rr_tier, take_profit = _select_discrete_rr(direction, entry, sl_distance, min_rr, liq)
     m15_closed = _completed(m15)
     last_closed_ts = str(m15_closed.index[-1]) if not m15_closed.empty else ""
     sess_now = _active_ny_session(m15_closed.index[-1]) if not m15_closed.empty else "UNKNOWN"
-
     return {
-        "signal": {
-            "symbol": "XAUUSD",
-            "strategy_module": "core.xau_usd",
-            "direction": direction,
-            "entry": entry,
-            "invalidation_price": round(sweep_lvl, 2),
-            "sl": stop_loss,
-            "tp": take_profit,
-            "risk_dist": sl_distance,
-            "reward_dist": round(abs(take_profit - entry), 2),
-            "rr": rr_tier,
-            "setup_model": setup_model,
-            "session": sess_now,
-            "liquidity_level": round(liq_lvl, 2),
-            "sweep_time": str(dedup_tag),
-            "last_closed_candle_time": last_closed_ts,
-            "fvg_evidence": m5_setup.get("fvg_zone", ""),
-            "rationale": f"{setup_model} at {liq_lvl:.2f} confirmed on M5 FVG ({anchor_src})",
-        },
-        "stage": f"{setup_model} Ready ({anchor_src} SL ${sl_distance:.2f} | 1:{int(rr_tier)})",
-        "h4": h4_state,
-        "h1": h1_state,
+        "signal": {"symbol": "XAUUSD", "strategy_module": "core.xau_usd", "direction": direction, "entry": entry, "invalidation_price": round(sweep_lvl, 2), "sl": stop_loss, "tp": take_profit, "risk_dist": sl_distance, "reward_dist": round(abs(take_profit - entry), 2), "rr": rr_tier, "setup_model": setup_model, "session": sess_now, "liquidity_level": round(liq_lvl, 2), "sweep_time": str(dedup_tag), "last_closed_candle_time": last_closed_ts, "fvg_evidence": m5_setup.get("fvg_zone", ""), "rationale": f"{setup_model} at {liq_lvl:.2f} confirmed on M5 FVG ({anchor_src})"},
+        "stage": f"{setup_model} Ready ({anchor_src} SL ${sl_distance:.2f} | 1:{int(rr_tier)})", "h4": h4_state, "h1": h1_state,
     }
