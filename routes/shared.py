@@ -68,8 +68,12 @@ def get_home_win_rate() -> str:
         closed = df[closed_mask]
         if len(closed) > 0:
             pnl_num = pd.to_numeric(closed.get("pnl"), errors="coerce").fillna(0.0)
-            wins = closed[(statuses[closed_mask] == "WIN") | (pnl_num > 0)]
-            return f"{(len(wins) / len(closed) * 100.0):.1f}%"
+            st_closed = statuses[closed_mask]
+            is_win = (st_closed == "WIN") | (pnl_num > 0)
+            is_loss = ((st_closed == "LOSS") | (pnl_num < 0)) & (~is_win)
+            decisive_total = int(is_win.sum() + is_loss.sum())
+            if decisive_total > 0:
+                return f"{(int(is_win.sum()) / decisive_total * 100.0):.1f}%"
     return "Tracking..."
 
 def _resolve_user_sidebar_data(user: dict) -> tuple[dict, str, str]:
@@ -152,4 +156,3 @@ def log_admin_action(admin_user: str, action_type: str, target_user: str, detail
         }).execute()
     except Exception:
         pass
-
