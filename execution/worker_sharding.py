@@ -10,12 +10,16 @@ from data.cloud_sync import AFISCloudSync
 
 HEARTBEAT_TTL_SECONDS = 45
 PAGE_SIZE = 1000
-ALLOWED_TRADE_PAIRS = ("TRADE ALL", "GBPUSD", "XAUUSD")
+ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
 
 
 def _normalize_trade_pair(value: object) -> str:
-    cleaned = str(value or "TRADE ALL").strip().upper()
-    return cleaned if cleaned in ALLOWED_TRADE_PAIRS else "TRADE ALL"
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned in ("ALL PAIRS", "TRADE ALL"):
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return cleaned
+    return "All Pairs"
 
 
 class WorkerShardCoordinator:
@@ -55,11 +59,9 @@ class WorkerShardCoordinator:
                     "active_accounts": int(active_count),
                 }
             ).execute()
-
             cloud.client.table("afis_workers").delete().lt(
                 "last_seen", cutoff
             ).execute()
-
             res = (
                 cloud.client.table("afis_workers")
                 .select("worker_id")
@@ -238,17 +240,13 @@ class WorkerShardCoordinator:
                     "username": "AFISBot",
                     "chat_id": admin_chat,
                     "min_rr": 2.0,
-                    "trade_pair": "TRADE ALL",
+                    "trade_pair": "All Pairs",
                 }
             )
         return recipients
 
 
 def extract_inline_user_settings(row: dict) -> dict:
-    """
-    Reads user risk settings directly from an already-fetched afis_users row,
-    eliminating per-user Supabase round-trips at 10,000+ user scale.
-    """
     return {
         "bot_running": (
             bool(row.get("bot_running", True))
@@ -256,27 +254,9 @@ def extract_inline_user_settings(row: dict) -> dict:
             else True
         ),
         "trade_pair": _normalize_trade_pair(row.get("trade_pair")),
-        "risk_per_trade_pct": float(
-            row.get("risk_per_trade_pct")
-            if row.get("risk_per_trade_pct") is not None
-            else 0.0
-        ),
-        "min_rr": float(
-            row.get("min_rr") if row.get("min_rr") is not None else 0.0
-        ),
-        "max_daily_trades": int(
-            row.get("max_daily_trades")
-            if row.get("max_daily_trades") is not None
-            else 0
-        ),
-        "max_open_trades": int(
-            row.get("max_open_trades")
-            if row.get("max_open_trades") is not None
-            else 0
-        ),
-        "daily_loss_limit_pct": float(
-            row.get("daily_loss_limit_pct")
-            if row.get("daily_loss_limit_pct") is not None
-            else 0.0
-        ),
+        "risk_per_trade_pct": float(row.get("risk_per_trade_pct") if row.get("risk_per_trade_pct") is not None else 0.0),
+        "min_rr": float(row.get("min_rr") if row.get("min_rr") is not None else 0.0),
+        "max_daily_trades": int(row.get("max_daily_trades") if row.get("max_daily_trades") is not None else 0),
+        "max_open_trades": int(row.get("max_open_trades") if row.get("max_open_trades") is not None else 0),
+        "daily_loss_limit_pct": float(row.get("daily_loss_limit_pct") if row.get("daily_loss_limit_pct") is not None else 0.0),
     }
