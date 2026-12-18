@@ -8,8 +8,22 @@
   }
   .perm-table-box .table-scroll {
     width: 100%;
-    overflow-x: auto;
+    height: 300px;
+    max-height: 300px;
+    overflow: auto !important;
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+  }
+  .perm-table-box .bt-table {
+    width: max-content;
+    min-width: 100%;
+  }
+  .perm-table-box .bt-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface, #18191c);
   }
 </style>
 {% endblock %}
@@ -337,3 +351,7 @@
 })();
 </script>
 {% endblock %}
+
+
+
+
