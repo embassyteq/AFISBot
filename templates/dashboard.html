@@ -38,7 +38,7 @@
   <div class="info-banner" id="liveEngineBanner">
     <strong>Status:</strong> {{ "🟢 ENGINE ACTIVE [Cloud Synced]" if cfg.bot_running else "🔴 ENGINE STANDBY [Paused]" }}
   </div>
-  <p class="muted" id="liveDbStatus">☁️ {{ "Connected" if db_connected else "Offline" }}</p>
+  <p class="muted" id="liveDbStatus">☁️: {{ "Connected" if db_connected else "Offline" }}</p>
 </div>
 
 <hr class="divider" />
@@ -163,7 +163,7 @@
     </div>
 
     <h3 class="sub-heading">3. 59-Day Backtest Performance</h3>
-    <details class="support-accordion" open>
+    <details class="support-accordion">
       <summary>📊 {{ item.sym }} 59-Day Stats [{{ item.bt_count }} Trades | Net: ${{ item.bt_net }}]</summary>
       <div class="support-body">
         {% if item.bt_rows %}
@@ -214,48 +214,53 @@
 </a>
 {% endif %}
 
-<div id="liveJournalContainer">
-  {% if trades %}
-  <div class="table-scroll">
-    <table class="bt-table">
-      <thead>
-        <tr>
-          <th>Date</th>
-          {% if user.is_owner %}<th>Account</th>{% endif %}
-          <th>Pair</th>
-          <th>Side</th>
-          <th>Entry</th>
-          <th>SL</th>
-          <th>TP</th>
-          <th>R:R</th>
-          <th>AI Shadow</th>
-          <th>Result</th>
-          <th>P&amp;L</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for t in trades %}
-        <tr>
-          <td>{{ t.date_str }}</td>
-          {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
-          <td><strong>{{ t.symbol }}</strong></td>
-          <td>{{ t.direction }}</td>
-          <td>{{ t.entry_price }}</td>
-          <td>{{ t.stop_loss }}</td>
-          <td>{{ t.take_profit }}</td>
-          <td>{{ t.rr_display }}</td>
-          <td>{{ t.ai_str }}</td>
-          <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
-          <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+<details class="support-accordion">
+  <summary>📡 Live Trade Journal [{{ trades|length if trades else 0 }} Trades]</summary>
+  <div class="support-body">
+    <div id="liveJournalContainer">
+      {% if trades %}
+      <div class="table-scroll">
+        <table class="bt-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              {% if user.is_owner %}<th>Account</th>{% endif %}
+              <th>Pair</th>
+              <th>Side</th>
+              <th>Entry</th>
+              <th>SL</th>
+              <th>TP</th>
+              <th>R:R</th>
+              <th>AI Shadow</th>
+              <th>Result</th>
+              <th>P&amp;L</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for t in trades %}
+            <tr>
+              <td>{{ t.date_str }}</td>
+              {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
+              <td><strong>{{ t.symbol }}</strong></td>
+              <td>{{ t.direction }}</td>
+              <td>{{ t.entry_price }}</td>
+              <td>{{ t.stop_loss }}</td>
+              <td>{{ t.take_profit }}</td>
+              <td>{{ t.rr_display }}</td>
+              <td>{{ t.ai_str }}</td>
+              <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
+              <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>
+      {% endif %}
+    </div>
   </div>
-  {% else %}
-  <div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>
-  {% endif %}
-</div>
+</details>
 
 <hr class="divider" />
 
@@ -273,22 +278,16 @@
         <option value="GBPUSD" {% if selected_pair == 'GBPUSD' %}selected{% endif %}>GBPUSD</option>
         <option value="XAUUSD" {% if selected_pair == 'XAUUSD' %}selected{% endif %}>XAUUSD</option>
       </select>
-
       <label class="field-label">Risk Per Trade [%] [50% Max]</label>
       <input type="number" step="0.1" name="risk_per_trade_pct" value="{{ cfg.risk_per_trade_pct }}" required />
-
       <label class="field-label">Risk/Reward [1:5 Max]</label>
       <input type="number" step="0.1" name="min_rr" value="{{ cfg.min_rr }}" required />
-
       <label class="field-label">Max Trades / Day [5 Max]</label>
       <input type="number" name="max_daily_trades" value="{{ cfg.max_daily_trades }}" required />
-
       <label class="field-label">Max Open Trades [5 Max]</label>
       <input type="number" name="max_open_trades" value="{{ cfg.max_open_trades }}" required />
-
       <label class="field-label">Daily Loss Limit [%] [100% Max]</label>
       <input type="number" step="0.5" name="daily_loss_limit_pct" value="{{ cfg.daily_loss_limit_pct }}" required />
-
       <button type="submit" class="btn-primary">💾 Save Settings</button>
     </form>
   </div>
@@ -303,25 +302,19 @@
     <form method="post" action="/dashboard/broker">
       <label class="field-label">cTrader Client ID</label>
       <input type="text" name="ctrader_client_id" value="{{ profile.ctrader_client_id or '' }}" />
-
       <label class="field-label">cTrader Client Secret</label>
       <input type="password" name="ctrader_client_secret" value="{{ profile.ctrader_client_secret or '' }}" />
-
       <label class="field-label">Account Access Token</label>
       <input type="password" name="ctrader_access_token" value="{{ profile.ctrader_access_token or '' }}" />
-
       <label class="field-label">Refresh Token [Optional • Auto-Renews Every 30d]</label>
       <input type="password" name="ctrader_refresh_token" value="{{ profile.ctrader_refresh_token or '' }}" />
-
       <label class="field-label">cTrader Account ID [Numeric]</label>
       <input type="text" name="ctrader_account_id" value="{{ profile.ctrader_account_id or '' }}" />
-
       <label class="field-label">Account Environment</label>
       <select name="ctrader_is_live">
         <option value="0" {% if not profile.ctrader_is_live %}selected{% endif %}>Demo Account</option>
         <option value="1" {% if profile.ctrader_is_live %}selected{% endif %}>Live Account</option>
       </select>
-
       <button type="submit" class="btn-primary">💾 Save Settings</button>
     </form>
   </div>
@@ -329,11 +322,17 @@
 
 <script>
 (function () {
-  var sec = "{{ flash_section or '' }}";
-  if (sec) {
-    var target = document.getElementById("sec-" + sec);
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  function closeAllExtenders() {
+    document.querySelectorAll("details.support-accordion").forEach(function (el) { el.removeAttribute("open"); });
   }
+  closeAllExtenders();
+  window.addEventListener("pageshow", closeAllExtenders);
+  var startY = 0;
+  window.addEventListener("touchstart", function (e) { startY = window.scrollY <= 0 && e.touches.length ? e.touches[0].clientY : 0; }, { passive: true });
+  window.addEventListener("touchmove", function (e) { if (startY && window.scrollY <= 0 && e.touches.length && e.touches[0].clientY - startY > 60) { closeAllExtenders(); startY = 0; } }, { passive: true });
+  var sec = "{{ flash_section or '' }}";
+  if (sec) { var target = document.getElementById("sec-" + sec); if (target) target.scrollIntoView({ behavior: "smooth", block: "start" }); }
 })();
 </script>
 {% endblock %}
+
