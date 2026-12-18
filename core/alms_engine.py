@@ -276,7 +276,7 @@ def run_mobile_backtest(
         if eff_risk_pct <= 0 or cap_daily <= 0 or cap_open <= 0 or daily_locked or daily_trades_taken >= cap_daily or len(open_trades) >= cap_open:
             continue
 
-        m15_win, h1_win, h4_win, m5_win = m15.iloc[: i + 2].tail(240), h1.loc[:ts].tail(240), h4.loc[:ts].tail(240), m5.loc[:ts].tail(80)
+        m15_win, h1_win, h4_win, m5_win = m15.iloc[: i + 1].tail(240), h1.loc[:ts].tail(240), h4.loc[:ts].tail(240), m5.loc[:ts].tail(80)
         sig = evaluate_alms_setup(m5_win, m15_win, h1_win, h4_win, min_rr=min_rr, symbol=norm_sym).get("signal")
         if sig:
             sig_id = (norm_sym, sig.get("setup_model", ""), sig["direction"], str(sig["sweep_time"]), trade_day)
@@ -301,4 +301,3 @@ def run_mobile_backtest(
             ai_classifier.learn_from_backtest(norm_sym, df_out, cloud=cloud)
         return df_out, balance
     return pd.DataFrame(trades), balance
-
