@@ -18,6 +18,14 @@ from utils.time_zone import format_local_dt, get_user_timezone
 
 router = APIRouter()
 
+def _normalize_trade_pair(value: object) -> str:
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned == "ALL PAIRS":
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return cleaned
+    return "All Pairs"
+
 def _format_price(symbol: str, val: float) -> str:
     if not val or val <= 0:
         return "-"
@@ -138,13 +146,16 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
     last_scan_local = (
         format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
     )
+    trade_pair = _normalize_trade_pair(cfg.get("trade_pair"))
 
     return {
         "journal_trades": journal_rows,
         "win_rate_label": win_rate_label,
         "db_connected": db_connected,
         "bot_running": bool(cfg.get("bot_running", True)),
+        "trade_pair": trade_pair,
         "risk_summary": (
+            f"{trade_pair} | "
             f"{cfg.get('risk_per_trade_pct')}% Risk | "
             f"1:{cfg.get('min_rr')} R:R | "
             f"{cfg.get('max_daily_trades')} Daily | "
@@ -386,10 +397,7 @@ async def stream_public_live(request: Request):
                 if await request.is_disconnected():
                     break
                 wr = await asyncio.to_thread(get_home_win_rate)
-                encoded = json.dumps(
-                    {"win_rate_label": wr or "Tracking..."},
-                    separators=(",", ":"),
-                )
+                encoded = json.dumps({"win_rate_label": wr or "Tracking..."}, separators=(",", ":"))
                 if encoded != last_payload:
                     last_payload = encoded
                     heartbeat_ticks = 0
@@ -402,23 +410,13 @@ async def stream_public_live(request: Request):
                 await asyncio.sleep(4.0)
         except asyncio.CancelledError:
             return
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return StreamingResponse(event_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
 
 @router.get("/api/admin-live-stream")
 async def stream_admin_live(request: Request):
     user = get_current_user(request)
     if not user or not user.get("is_owner"):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-
     async def event_generator():
         last_payload = ""
         heartbeat_ticks = 0
@@ -440,27 +438,16 @@ async def stream_admin_live(request: Request):
                 await asyncio.sleep(2.0)
         except asyncio.CancelledError:
             return
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return StreamingResponse(event_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
 
 @router.get("/api/live-trades-stream")
 async def stream_live_trades(request: Request, all: str = "0"):
     user = get_current_user(request)
     if not user:
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-
     username = str(user["username"])
     is_own = bool(user.get("is_owner", False))
     show_all = is_own and (all == "1")
-
     async def event_generator():
         last_payload = ""
         heartbeat_ticks = 0
@@ -470,16 +457,11 @@ async def stream_live_trades(request: Request, all: str = "0"):
             while True:
                 if await request.is_disconnected():
                     break
-
                 if meta_ticks == 0:
-                    cached_meta = await asyncio.to_thread(
-                        _build_cloud_meta, username, show_all
-                    )
+                    cached_meta = await asyncio.to_thread(_build_cloud_meta, username, show_all)
                 meta_ticks = (meta_ticks + 1) % 5
-
                 snapshot = _build_live_snapshot(username, cached_meta)
                 encoded = json.dumps(snapshot, separators=(",", ":"))
-
                 if encoded != last_payload:
                     last_payload = encoded
                     heartbeat_ticks = 0
@@ -489,17 +471,8 @@ async def stream_live_trades(request: Request, all: str = "0"):
                     if heartbeat_ticks >= 10:
                         heartbeat_ticks = 0
                         yield ": keepalive\n\n"
-
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             return
+    return StreamingResponse(event_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
