@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_css %}
-<link rel="stylesheet" href="/static/css/user_licence.css?v=5" />
+<link rel="stylesheet" href="/static/css/user_licence.css?v=6" />
 {% endblock %}
 {% block content %}
 {% if flash_ok %}
@@ -12,13 +12,11 @@
 
 <input type="text" class="search-box" id="userSearchInput" placeholder="🔍 Search by username..." oninput="filterUsers()" autocomplete="off" />
 
-<hr class="divider" />
-
 <div class="user-grid-head">
-  <span>Status:</span>
-  <span>User:</span>
-  <span>Uptime:</span>
-  <span>Open:</span>
+  <span>Status</span>
+  <span>User</span>
+  <span>Uptime</span>
+  <span>Open</span>
 </div>
 
 <div id="userRowsList">
