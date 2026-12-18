@@ -24,12 +24,26 @@ logging.basicConfig(
     force=True,
 )
 
+ALLOWED_TRADE_PAIRS = ("TRADE ALL", "GBPUSD", "XAUUSD")
+
+
+def _normalize_trade_pair(value: object) -> str:
+    cleaned = str(value or "TRADE ALL").strip().upper()
+    return cleaned if cleaned in ALLOWED_TRADE_PAIRS else "TRADE ALL"
+
+
+def _pair_allowed_for_mode(symbol: str, trade_pair: str) -> bool:
+    mode = _normalize_trade_pair(trade_pair)
+    return mode == "TRADE ALL" or mode == str(symbol or "").strip().upper()
+
+
 def _is_market_weekend(now_utc: datetime) -> bool:
     return (
         (now_utc.weekday() == 4 and now_utc.hour >= 21)
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
+
 
 def scan_public_market_signals(
     cloud: AFISCloudSync,
@@ -99,6 +113,8 @@ def scan_public_market_signals(
                 continue
 
             for rec in recipients:
+                if not _pair_allowed_for_mode(sym, rec.get("trade_pair")):
+                    continue
                 max_user_rr = max(2.0, min(5.0, float(rec.get("min_rr") or 2.0)))
                 capped_rr = min(sig["rr"], max_user_rr)
                 risk_d = abs(sig["entry"] - sig["sl"])
@@ -183,6 +199,7 @@ def sync_closed_ctrader_trades(
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
 
+
 def run_ctrader_cloud_loop():
     cloud = AFISCloudSync()
     ai_shadow = AFISShadowClassifier()
@@ -237,14 +254,29 @@ def run_ctrader_cloud_loop():
                 )
             )
 
-            all_open_tickets, merged_pnl_map = runner.run_cycle(
-                cloud=cloud,
-                ai_shadow=ai_shadow,
-                active_users=active_users,
-                weekend=weekend,
-                admin_chat=admin_chat,
-                shared_signals=shared_signals,
-            )
+            all_open_tickets: set = set()
+            merged_pnl_map: dict = {}
+            for u in active_users:
+                uname = str(u.get("username") or "").strip()
+                user_cfg = cloud.get_user_settings(uname) if uname else {}
+                mode = _normalize_trade_pair(
+                    u.get("trade_pair") or user_cfg.get("trade_pair")
+                )
+                user_signals = {
+                    sym: sig
+                    for sym, sig in shared_signals.items()
+                    if _pair_allowed_for_mode(sym, mode)
+                }
+                u_tickets, u_pnl = runner.run_cycle(
+                    cloud=cloud,
+                    ai_shadow=ai_shadow,
+                    active_users=[u],
+                    weekend=weekend,
+                    admin_chat=admin_chat,
+                    shared_signals=user_signals,
+                )
+                all_open_tickets.update(u_tickets)
+                merged_pnl_map.update(u_pnl)
 
             if weekend:
                 time.sleep(300)
@@ -257,6 +289,7 @@ def run_ctrader_cloud_loop():
         except Exception as loop_err:
             logging.error(f"Worker cycle error: {loop_err}")
             time.sleep(15)
+
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
