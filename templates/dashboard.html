@@ -18,12 +18,21 @@
   .perm-table-box .bt-table {
     width: max-content;
     min-width: 100%;
+    border-collapse: collapse;
   }
   .perm-table-box .bt-table thead th {
     position: sticky;
     top: 0;
     z-index: 2;
     background: var(--surface, #18191c);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .perm-table-box .bt-table tbody td {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .perm-table-box .bt-table th:not(:last-child),
+  .perm-table-box .bt-table td:not(:last-child) {
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
   }
 </style>
 {% endblock %}
@@ -351,7 +360,3 @@
 })();
 </script>
 {% endblock %}
-
-
-
-
