@@ -8,7 +8,6 @@ from typing import Dict, Optional
 
 from ctrader_open_api.messages.OpenApiMessages_pb2 import (
     ProtoOAAmendPositionSLTPReq,
-    ProtoOAClosePositionReq,
 )
 from ctrader_open_api.messages.OpenApiModelMessages_pb2 import (
     ProtoOATradingMode,
@@ -68,7 +67,7 @@ class LiveExecutionVerifier:
         dep = self.ex._assets_by_id.get(self.ex.deposit_asset_id or -1, "")
         if dep == "USD":
             return 1.0
-        if self.ex._conv_bid and self._conv_ask:
+        if self.ex._conv_bid and self.ex._conv_ask:
             mid = (self.ex._conv_bid + self.ex._conv_ask) / 2.0
             if mid <= 0:
                 return None
@@ -346,60 +345,10 @@ class LiveExecutionVerifier:
             "sl_tp_repaired": sl_tp_check.get("repaired", False),
         }
 
-    def run_demo_roundtrip_test(self, symbol: str = "GBPUSD") -> dict:
-        """
-        Places a minimum-volume demo market order with safe SL/TP,
-        verifies fill + SL/TP attachment, and immediately closes it.
-        Strictly blocked on Live accounts.
-        """
-        if self.ex.is_live:
-            return {"ok": False, "error": "Refused: demo roundtrip test blocked on LIVE account"}
-
-        with self.ex._lock:
-            spec = self.ex.specs.get(symbol)
-            bid = self.ex._latest_bid.get(symbol)
-            ask = self.ex._latest_ask.get(symbol)
-            equity = float(self.ex.equity)
-        if not spec or not bid or not ask or equity <= 0:
-            return {"ok": False, "error": f"{symbol} spec, quote, or equity unavailable"}
-
-        pip = 10 ** (-spec.pip_position)
-        stop_dist = 50 * pip
-        sl = round(ask - stop_dist, spec.digits)
-        tp = round(ask + 100 * pip, spec.digits)
-
-        acct_to_usd = self._acct_to_usd_rate() or 1.0
-        min_units = spec.min_volume / 100.0
-        min_risk_usd = min_units * stop_dist
-        needed_risk_pct = max(0.05, (min_risk_usd / (equity * acct_to_usd)) * 105.0)
-
-        res = self.execute_verified_order(
-            symbol=symbol,
-            direction="BUY",
-            stop_loss=sl,
-            take_profit=tp,
-            risk_pct=needed_risk_pct,
-        )
-        if not res.get("ok"):
-            return res
-
-        close_req = ProtoOAClosePositionReq()
-        close_req.ctidTraderAccountId = self.ex.account_id
-        close_req.positionId = int(res["ticket"])
-        close_req.volume = int(res["volume"])
-        self.ex._safe_send(close_req)
-        time.sleep(1.5)
-        self.ex.refresh_account_and_positions()
-
-        res["closed_after_test"] = True
-        return res
-
 
 def _cli_main() -> None:
     parser = argparse.ArgumentParser(description="AFISBot Live Execution Verifier")
     parser.add_argument("--username", required=True, help="afis_users.username")
-    parser.add_argument("--demo-roundtrip", action="store_true", help="Run 0.01-lot demo open/verify/close")
-    parser.add_argument("--symbol", default="GBPUSD", choices=["GBPUSD", "XAUUSD"])
     args = parser.parse_args()
 
     cloud = AFISCloudSync()
@@ -437,11 +386,6 @@ def _cli_main() -> None:
     verifier = LiveExecutionVerifier(executor=ex, cloud=cloud)
     readiness = verifier.verify_readiness(risk_pct=1.0)
     logging.info("READINESS REPORT: %s", readiness)
-
-    if args.demo_roundtrip:
-        rt_res = verifier.run_demo_roundtrip_test(symbol=args.symbol)
-        logging.info("DEMO ROUNDTRIP RESULT: %s", rt_res)
-
     ex.disconnect()
 
 
