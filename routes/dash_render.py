@@ -98,11 +98,16 @@ def _extract_trade_date(row: dict, user_zi) -> str:
 def _filter_status_msg_by_pair(status_msg: str, trade_pair: str) -> str:
     msg = str(status_msg or "").strip()
     mode = str(trade_pair or "All Pairs").strip().upper()
-    if not msg or "|" not in msg or mode not in ("GBPUSD", "XAUUSD"):
+    if not msg or mode not in ("GBPUSD", "XAUUSD"):
         return msg
     parts = [p.strip() for p in msg.split("|") if p.strip()]
     matched = [p for p in parts if p.upper().startswith(f"{mode}:")]
-    return " | ".join(matched) if matched else msg
+    if matched:
+        return " | ".join(matched)
+    other = "XAUUSD" if mode == "GBPUSD" else "GBPUSD"
+    if any(p.upper().startswith(f"{other}:") for p in parts):
+        return f"{mode}: Scanning {mode}..."
+    return msg
 
 def _compute_trade_rr_display(row: dict) -> str:
     try:
