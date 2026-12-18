@@ -63,6 +63,7 @@ class CTraderOpenAPIExecutor:
         self.access_token = access_token
         self.account_id = int(account_id)
         self.is_live = is_live
+
         self.symbol_overrides = {
             k.upper(): v for k, v in (symbol_overrides or {}).items()
         }
@@ -768,11 +769,7 @@ class CTraderOpenAPIExecutor:
                     active_ids.add(pid)
                     sid = int(p.tradeData.symbolId)
                     sym = self._id_to_canonical.get(sid, "UNKNOWN")
-                    side = (
-                        "BUY"
-                        if p.tradeData.tradeSide == ProtoOATradeSide.BUY
-                        else "SELL"
-                    )
+                    side = "BUY" if p.tradeData.tradeSide == ProtoOATradeSide.BUY else "SELL"
                     open_ms = int(getattr(p.tradeData, "openTimestamp", 0) or 0)
                     vol_cents = int(getattr(p.tradeData, "volume", 0) or 0)
                     entry_px = float(getattr(p, "price", 0.0))
@@ -781,6 +778,7 @@ class CTraderOpenAPIExecutor:
                         init_r = abs(entry_px - sl_px)
                         if init_r > 0:
                             self._initial_risk_by_pos[pid] = init_r
+
                     positions.append(
                         {
                             "ticket": pid,
@@ -797,12 +795,9 @@ class CTraderOpenAPIExecutor:
                     if stale_id not in active_ids:
                         self._initial_risk_by_pos.pop(stale_id, None)
                 self.open_positions = positions
-
         elif isinstance(payload, ProtoOAExecutionEvent):
             if payload.HasField("position"):
-                open_ms = 0
-                if payload.position.HasField("tradeData"):
-                    open_ms = int(getattr(payload.position.tradeData, "openTimestamp", 0) or 0)
+                open_ms = int(getattr(payload.position.tradeData, "openTimestamp", 0) or 0) if payload.position.HasField("tradeData") else 0
                 self._resolve_pending_order(
                     msg_id,
                     {
@@ -812,78 +807,46 @@ class CTraderOpenAPIExecutor:
                         "open_iso": self._ms_to_iso(open_ms),
                     },
                 )
-            if payload.HasField("deal") and payload.deal.HasField(
-                "closePositionDetail"
-            ):
+            if payload.HasField("deal") and payload.deal.HasField("closePositionDetail"):
                 d = payload.deal.closePositionDetail
                 pid = int(payload.deal.positionId)
                 digits = getattr(d, "moneyDigits", self.money_digits)
                 net = (d.grossProfit + d.swap + d.commission) / (10 ** digits)
-                exec_ms = int(
-                    getattr(payload.deal, "executionTimestamp", 0)
-                    or getattr(payload.deal, "createTimestamp", 0)
-                    or 0
-                )
+                exec_ms = int(getattr(payload.deal, "executionTimestamp", 0) or getattr(payload.deal, "createTimestamp", 0) or 0)
                 close_iso = self._ms_to_iso(exec_ms)
                 with self._lock:
                     self.closed_pnl_by_position[pid] = round(net, 2)
                     if close_iso:
                         self.closed_ts_by_position[pid] = close_iso
-
         elif isinstance(payload, ProtoOADealListRes):
             deals_map: Dict[int, dict] = {}
             for deal in payload.deal:
                 pid = int(getattr(deal, "positionId", 0) or 0)
                 if pid <= 0:
                     continue
-                exec_ms = int(
-                    getattr(deal, "executionTimestamp", 0)
-                    or getattr(deal, "createTimestamp", 0)
-                    or 0
-                )
+                exec_ms = int(getattr(deal, "executionTimestamp", 0) or getattr(deal, "createTimestamp", 0) or 0)
                 iso_val = self._ms_to_iso(exec_ms)
                 entry = deals_map.setdefault(pid, {"open_iso": None, "close_iso": None, "pnl": None})
                 if deal.HasField("closePositionDetail"):
                     d = deal.closePositionDetail
                     digits = getattr(d, "moneyDigits", self.money_digits)
-                    net = (d.grossProfit + d.swap + d.commission) / (10 ** digits)
-                    entry["pnl"] = round(net, 2)
+                    entry["pnl"] = round((d.grossProfit + d.swap + d.commission) / (10 ** digits), 2)
                     if iso_val:
                         entry["close_iso"] = iso_val
-                else:
-                    if iso_val and not entry["open_iso"]:
-                        entry["open_iso"] = iso_val
+                elif iso_val and not entry["open_iso"]:
+                    entry["open_iso"] = iso_val
             with self._lock:
                 self._deals_by_position = deals_map
                 if self._deals_evt is not None:
                     self._deals_evt.set()
 
         elif isinstance(payload, ProtoOAOrderErrorEvent):
-            err = (
-                f"{getattr(payload, 'errorCode', '')}: "
-                f"{getattr(payload, 'description', 'Order error')}"
-            )
+            err = f"{getattr(payload, 'errorCode', '')}: {getattr(payload, 'description', 'Order error')}"
             self._resolve_pending_order(msg_id, {"ok": False, "error": err})
-
         elif isinstance(payload, ProtoOAGetTrendbarsRes):
             key = f"{payload.symbolId}_{payload.period}"
-            rows = []
-            for b in payload.trendbar:
-                low = b.low / 100000.0
-                rows.append(
-                    {
-                        "time": pd.to_datetime(
-                            b.utcTimestampInMinutes * 60, unit="s", utc=True
-                        ),
-                        "open": low + (b.deltaOpen / 100000.0),
-                        "high": low + (b.deltaHigh / 100000.0),
-                        "low": low,
-                        "close": low + (b.deltaClose / 100000.0),
-                    }
-                )
-            df = pd.DataFrame(rows)
-            if not df.empty:
-                df = df.set_index("time").sort_index()
+            rows = [{"time": pd.to_datetime(b.utcTimestampInMinutes * 60, unit="s", utc=True), "open": (b.low + b.deltaOpen) / 100000.0, "high": (b.low + b.deltaHigh) / 100000.0, "low": b.low / 100000.0, "close": (b.low + b.deltaClose) / 100000.0} for b in payload.trendbar]
+            df = pd.DataFrame(rows).set_index("time").sort_index() if rows else pd.DataFrame(rows)
             self._bar_results[key] = df
             if key in self._bar_events:
                 self._bar_events[key].set()
@@ -893,17 +856,11 @@ class CTraderOpenAPIExecutor:
             return {}
         evt = threading.Event()
         with self._lock:
-            self._deals_evt = evt
-            self._deals_by_position = {}
-
+            self._deals_evt, self._deals_by_position = evt, {}
         now_ms = int(time.time() * 1000)
         req = ProtoOADealListReq()
-        req.ctidTraderAccountId = self.account_id
-        req.fromTimestamp = now_ms - (int(days) * 86400 * 1000)
-        req.toTimestamp = now_ms
-        req.maxRows = 200
+        req.ctidTraderAccountId, req.fromTimestamp, req.toTimestamp, req.maxRows = self.account_id, now_ms - (int(days) * 86400 * 1000), now_ms, 200
         self._safe_send(req)
-
         evt.wait(timeout=timeout)
         with self._lock:
             self._deals_evt = None
@@ -920,113 +877,30 @@ class CTraderOpenAPIExecutor:
 
     def get_spread_pips(self, symbol: str) -> Optional[float]:
         with self._lock:
-            spec = self.specs.get(symbol)
-            bid = self._latest_bid.get(symbol)
-            ask = self._latest_ask.get(symbol)
-            if not spec or not bid or not ask or ask < bid:
-                return None
-            return (ask - bid) * (10 ** spec.pip_position)
+            spec, bid, ask = self.specs.get(symbol), self._latest_bid.get(symbol), self._latest_ask.get(symbol)
+            return (ask - bid) * (10 ** spec.pip_position) if (spec and bid and ask and ask >= bid) else None
 
-    def _floor_volume(
-        self, spec: SymbolSpec, raw_vol_cents: int
-    ) -> Optional[int]:
-        vol = min(raw_vol_cents, spec.max_volume)
-        vol = (vol // spec.step_volume) * spec.step_volume
+    def _floor_volume(self, spec: SymbolSpec, raw_vol_cents: int) -> Optional[int]:
+        vol = (min(raw_vol_cents, spec.max_volume) // spec.step_volume) * spec.step_volume
         return vol if vol >= spec.min_volume else None
 
-    def get_ohlcv(
-        self, symbol: str, period_enum, count: int = 250
-    ) -> Optional[pd.DataFrame]:
+    def get_ohlcv(self, symbol: str, period_enum, count: int = 250) -> Optional[pd.DataFrame]:
         with self._lock:
             spec = self.specs.get(symbol)
             if not spec:
                 return None
-
-        key = f"{spec.symbol_id}_{period_enum}"
-        evt = threading.Event()
+        key, evt = f"{spec.symbol_id}_{period_enum}", threading.Event()
         self._bar_events[key] = evt
-        mins = {
-            ProtoOATrendbarPeriod.M5: 5,
-            ProtoOATrendbarPeriod.M15: 15,
-            ProtoOATrendbarPeriod.H1: 60,
-            ProtoOATrendbarPeriod.H4: 240,
-        }.get(period_enum, 15)
-
+        mins = {ProtoOATrendbarPeriod.M5: 5, ProtoOATrendbarPeriod.M15: 15, ProtoOATrendbarPeriod.H1: 60, ProtoOATrendbarPeriod.H4: 240}.get(period_enum, 15)
         now_ms = int(time.time() * 1000)
-        lookback_ms = max(int(count * 2.2), count + 600) * mins * 60 * 1000
         req = ProtoOAGetTrendbarsReq()
-        req.ctidTraderAccountId = self.account_id
-        req.symbolId = spec.symbol_id
-        req.period = period_enum
-        req.fromTimestamp = now_ms - lookback_ms
-        req.toTimestamp = now_ms
+        req.ctidTraderAccountId, req.symbolId, req.period = self.account_id, spec.symbol_id, period_enum
+        req.fromTimestamp, req.toTimestamp = now_ms - max(int(count * 2.2), count + 600) * mins * 60 * 1000, now_ms
         self._safe_send(req)
-
         if not evt.wait(timeout=10.0):
             return None
         df = self._bar_results.get(key)
-        if df is None or df.empty:
-            return df
-        return df.iloc[:-1].tail(count)
-
-    def trail_breakeven_positions(
-        self, current_prices: Optional[Dict[str, float]] = None
-    ) -> None:
-        with self._lock:
-            snapshot = list(self.open_positions)
-
-        for pos in snapshot:
-            sym = pos["symbol"]
-            pid = int(pos["ticket"])
-            with self._lock:
-                spec = self.specs.get(sym)
-                bid = self._latest_bid.get(sym)
-                ask = self._latest_ask.get(sym)
-                init_r = self._initial_risk_by_pos.get(pid)
-            if not spec:
-                continue
-
-            fallback = (current_prices or {}).get(sym)
-            buy_px = bid or fallback
-            sell_px = ask or fallback
-            if not buy_px or not sell_px:
-                continue
-
-            entry, sl, tp = pos["entry"], pos["sl"], pos["tp"]
-            direction = pos["direction"]
-            if not entry or not sl:
-                continue
-
-            risk_d = init_r if (init_r and init_r > 0) else abs(entry - sl)
-            if risk_d <= 0:
-                continue
-
-            min_step = 10 ** (-spec.digits)
-            target_sl = None
-            if direction == "BUY":
-                if buy_px >= entry + (1.5 * risk_d):
-                    target_sl = round(buy_px - (1.0 * risk_d), spec.digits)
-                elif buy_px >= entry + (1.0 * risk_d):
-                    target_sl = round(entry + (0.05 * risk_d), spec.digits)
-                if target_sl is None or target_sl <= sl + min_step:
-                    continue
-            else:
-                if sell_px <= entry - (1.5 * risk_d):
-                    target_sl = round(sell_px + (1.0 * risk_d), spec.digits)
-                elif sell_px <= entry - (1.0 * risk_d):
-                    target_sl = round(entry - (0.05 * risk_d), spec.digits)
-                if target_sl is None or target_sl >= sl - min_step:
-                    continue
-
-            req = ProtoOAAmendPositionSLTPReq()
-            req.ctidTraderAccountId = self.account_id
-            req.positionId = pid
-            req.stopLoss = target_sl
-            if tp > 0:
-                req.takeProfit = tp
-            self._safe_send(req)
-            with self._lock:
-                pos["sl"] = target_sl
+        return df.iloc[:-1].tail(count) if (df is not None and not df.empty) else df
 
     def place_market_order(
         self,
@@ -1101,3 +975,4 @@ class CTraderOpenAPIExecutor:
                 "open_iso": res.get("open_iso"),
             }
         return {"ok": False, "error": res.get("error", "Order timeout")}
+
