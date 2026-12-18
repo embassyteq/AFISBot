@@ -96,11 +96,8 @@ def send_closed_trade_telegram(
     net_pnl: float | None,
 ) -> bool:
     """Sends a settled trade notification to a licensed user's Telegram Chat ID."""
-    badge = (
-        "✅ WIN"
-        if status == "WIN"
-        else ("❌ LOSS" if status == "LOSS" else "⚪ CLOSED")
-    )
+    is_win = status in ("WIN", "TP") or (net_pnl is not None and net_pnl >= 0)
+    badge = "✅ WIN" if is_win else "❌ LOSS"
     pnl_line = f"\n• Net P&L: ${net_pnl:+,.2f}" if net_pnl is not None else ""
     text = (
         f"🔔 AFISBot Trade Settled [{badge}]\n"
