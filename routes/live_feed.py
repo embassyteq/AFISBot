@@ -18,11 +18,13 @@ from utils.time_zone import format_local_dt, get_user_timezone
 
 router = APIRouter()
 
+
 def _format_price(symbol: str, val: float) -> str:
     if not val or val <= 0:
         return "-"
     decimals = 2 if symbol == "XAUUSD" else 5
     return f"{val:.{decimals}f}"
+
 
 def _calc_floating_pnl(
     symbol: str,
@@ -44,6 +46,7 @@ def _calc_floating_pnl(
     else:
         return None
     return round(diff * units * usd_to_acct, 2)
+
 
 def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
     df = cloud.fetch_trades(
@@ -74,6 +77,7 @@ def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
             and not pd.isna(ai_raw)
             else "0%"
         )
+
         rows_out.append(
             {
                 "ticket": int(row.get("ticket") or 0),
@@ -107,6 +111,7 @@ def _build_journal_rows(username: str, show_all: bool) -> List[Dict[str, Any]]:
         )
     return rows_out
 
+
 def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
     journal_rows = _build_journal_rows(username, show_all)
     win_rate_label = get_home_win_rate() or "Tracking..."
@@ -138,19 +143,25 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
     last_scan_local = (
         format_local_dt(raw_scan) if raw_scan else "Waiting for first scan..."
     )
+    trade_pair = str(cfg.get("trade_pair") or "TRADE ALL").strip().upper()
+    if trade_pair not in ("TRADE ALL", "GBPUSD", "XAUUSD"):
+        trade_pair = "TRADE ALL"
 
     return {
         "journal_trades": journal_rows,
         "win_rate_label": win_rate_label,
         "db_connected": db_connected,
         "bot_running": bool(cfg.get("bot_running", True)),
+        "trade_pair": trade_pair,
         "risk_summary": (
+            f"{trade_pair} | "
             f"{cfg.get('risk_per_trade_pct')}% Risk | "
             f"1:{cfg.get('min_rr')} R:R | "
             f"{cfg.get('max_daily_trades')} Daily | "
             f"{cfg.get('max_open_trades')} Open | "
             f"{cfg.get('daily_loss_limit_pct')}% Daily Loss"
         ),
+
         "ctrader_account_id": str(profile.get("ctrader_account_id") or "Not Configured"),
         "ctrader_mode": "Live" if profile.get("ctrader_is_live") else "Demo",
         "ctrader_status": raw_status,
@@ -159,6 +170,7 @@ def _build_cloud_meta(username: str, show_all: bool) -> Dict[str, Any]:
         "ctrader_last_scan": last_scan_local,
         "ctrader_auto_renew": bool((profile.get("ctrader_refresh_token") or "").strip()),
     }
+
 
 def _build_live_snapshot(
     username: str,
@@ -236,6 +248,7 @@ def _build_live_snapshot(
                     "pnl_cls": pnl_cls,
                 }
             )
+
         final_eq = live_eq if live_eq > 0 else float(meta.get("ctrader_equity") or 0.0)
         return {
             **meta,
@@ -269,6 +282,7 @@ def _build_live_snapshot(
         "equity": float(meta.get("ctrader_equity") or 0.0),
         "open_trades": fallback_rows,
     }
+
 
 def _build_admin_cluster_snapshot() -> Dict[str, Any]:
     now_utc = datetime.now(timezone.utc)
@@ -364,6 +378,7 @@ def _build_admin_cluster_snapshot() -> Dict[str, Any]:
         "licensed_count": licensed_count,
     }
 
+
 @router.get("/api/live-snapshot")
 async def get_live_snapshot_once(request: Request, all: str = "0"):
     user = get_current_user(request)
@@ -375,6 +390,7 @@ async def get_live_snapshot_once(request: Request, all: str = "0"):
     meta = await asyncio.to_thread(_build_cloud_meta, username, show_all)
     snap = _build_live_snapshot(username, meta)
     return JSONResponse(snap, headers={"Cache-Control": "no-store"})
+
 
 @router.get("/api/public-live-stream")
 async def stream_public_live(request: Request):
@@ -413,6 +429,7 @@ async def stream_public_live(request: Request):
         },
     )
 
+
 @router.get("/api/admin-live-stream")
 async def stream_admin_live(request: Request):
     user = get_current_user(request)
@@ -450,6 +467,7 @@ async def stream_admin_live(request: Request):
             "X-Accel-Buffering": "no",
         },
     )
+
 
 @router.get("/api/live-trades-stream")
 async def stream_live_trades(request: Request, all: str = "0"):
@@ -503,3 +521,4 @@ async def stream_live_trades(request: Request, all: str = "0"):
             "X-Accel-Buffering": "no",
         },
     )
+
