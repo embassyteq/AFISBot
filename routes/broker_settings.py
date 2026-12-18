@@ -3,7 +3,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import RedirectResponse
 
 from routes.shared import cloud, get_current_user
-from routes.dash_render import dash_redirect, get_profile_and_status
+from routes.dash_render import dash_redirect
 
 router = APIRouter()
 
@@ -55,22 +55,3 @@ async def save_broker(
         is_owner=bool(user.get("is_owner", False)),
     )
     return dash_redirect(section="broker", ok="Keys saved for worker check")
-
-@router.post("/dashboard/demo-test")
-async def trigger_demo_test(request: Request, symbol: str = Form("GBPUSD")):
-    user = get_current_user(request)
-    if not user:
-        return RedirectResponse(url="/", status_code=303)
-    profile, _, _, _ = get_profile_and_status(user)
-    if profile.get("ctrader_is_live"):
-        return dash_redirect(section="broker", warn="Demo test is blocked on Live accounts")
-    sym_clean = "XAUUSD" if str(symbol).strip().upper() == "XAUUSD" else "GBPUSD"
-    cloud.update_user_settings(
-        user["username"],
-        {"ctrader_status_msg": f"DEMO_TEST:{sym_clean}"},
-        is_owner=bool(user.get("is_owner", False)),
-    )
-    return dash_redirect(
-        section="broker",
-        ok=f"Queued {sym_clean} demo roundtrip test — worker will execute & close within 60s",
-    )
