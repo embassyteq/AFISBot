@@ -10,6 +10,16 @@ from data.cloud_sync import AFISCloudSync
 
 HEARTBEAT_TTL_SECONDS = 45
 PAGE_SIZE = 1000
+ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
+
+
+def _normalize_trade_pair(value: object) -> str:
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned == "ALL PAIRS":
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return cleaned
+    return "All Pairs"
 
 
 class WorkerShardCoordinator:
@@ -81,7 +91,6 @@ class WorkerShardCoordinator:
 
         return self.shard_index, self.total_shards
 
-
     def owns_username(self, username: str) -> bool:
         if self.total_shards <= 1:
             return True
@@ -152,7 +161,6 @@ class WorkerShardCoordinator:
 
         return owned
 
-
     def fetch_paginated_telegram_recipients(
         self, cloud: AFISCloudSync
     ) -> List[dict]:
@@ -174,7 +182,7 @@ class WorkerShardCoordinator:
                 cloud.client.table("afis_users")
                 .select(
                     "username, is_owner, license_active, expires_at, "
-                    "telegram_chat_id, bot_running, min_rr"
+                    "telegram_chat_id, bot_running, min_rr, trade_pair"
                 )
                 .range(offset, offset + PAGE_SIZE - 1)
                 .execute()
@@ -217,6 +225,9 @@ class WorkerShardCoordinator:
                             "username": "AFISBot",
                             "chat_id": cid,
                             "min_rr": float(row.get("min_rr") or 2.0),
+                            "trade_pair": _normalize_trade_pair(
+                                row.get("trade_pair")
+                            ),
                         }
                     )
 
@@ -226,7 +237,12 @@ class WorkerShardCoordinator:
 
         if admin_chat and admin_chat not in seen_chats:
             recipients.append(
-                {"username": "AFISBot", "chat_id": admin_chat, "min_rr": 2.0}
+                {
+                    "username": "AFISBot",
+                    "chat_id": admin_chat,
+                    "min_rr": 2.0,
+                    "trade_pair": "All Pairs",
+                }
             )
         return recipients
 
@@ -242,6 +258,7 @@ def extract_inline_user_settings(row: dict) -> dict:
             if row.get("bot_running") is not None
             else True
         ),
+        "trade_pair": _normalize_trade_pair(row.get("trade_pair")),
         "risk_per_trade_pct": float(
             row.get("risk_per_trade_pct")
             if row.get("risk_per_trade_pct") is not None
@@ -266,5 +283,4 @@ def extract_inline_user_settings(row: dict) -> dict:
             else 0.0
         ),
     }
-
 
