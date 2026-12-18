@@ -24,17 +24,21 @@ logging.basicConfig(
     force=True,
 )
 
-ALLOWED_TRADE_PAIRS = ("TRADE ALL", "GBPUSD", "XAUUSD")
+ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
 
 
 def _normalize_trade_pair(value: object) -> str:
-    cleaned = str(value or "TRADE ALL").strip().upper()
-    return cleaned if cleaned in ALLOWED_TRADE_PAIRS else "TRADE ALL"
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned in ("ALL PAIRS", "TRADE ALL"):
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
+        return cleaned
+    return "All Pairs"
 
 
-def _pair_allowed_for_mode(symbol: str, trade_pair: str) -> bool:
+def _pair_allowed_for_mode(symbol: str, trade_pair: object) -> bool:
     mode = _normalize_trade_pair(trade_pair)
-    return mode == "TRADE ALL" or mode == str(symbol or "").strip().upper()
+    return mode == "All Pairs" or mode == str(symbol or "").strip().upper()
 
 
 def _is_market_weekend(now_utc: datetime) -> bool:
@@ -51,18 +55,12 @@ def scan_public_market_signals(
     ai_shadow: AFISShadowClassifier,
     sent_cache: dict,
 ) -> dict:
-    """
-    Evaluates GBPUSD & XAUUSD market setups, sends public Telegram scanner alerts
-    (as Account: AFISBot), and returns qualified setups so all worker shards
-    can execute them on active cTrader accounts without feed-mismatch misses.
-    """
     qualified_signals: dict = {}
     recipients = (
         shard.fetch_paginated_telegram_recipients(cloud)
         if shard.is_leader
         else []
     )
-
     pairs = {"GBPUSD": "GBPUSD=X", "XAUUSD": "GC=F"}
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
     ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
@@ -160,7 +158,10 @@ def sync_closed_ctrader_trades(
     try:
         res = (
             cloud.client.table("afis_trades")
-            .select("id,ticket,username,symbol,direction,lots,entry_price,stop_loss,take_profit,rr_ratio")
+            .select(
+                "id,ticket,username,symbol,direction,lots,"
+                "entry_price,stop_loss,take_profit,rr_ratio"
+            )
             .eq("status", "OPEN")
             .execute()
         )
@@ -174,7 +175,9 @@ def sync_closed_ctrader_trades(
                 t_int = int(ticket)
                 if t_int in pnl_map:
                     net_pnl = round(float(pnl_map.pop(t_int)), 2)
-                    status = "WIN" if net_pnl > 0 else ("LOSS" if net_pnl < 0 else "BE")
+                    status = (
+                        "WIN" if net_pnl > 0 else ("LOSS" if net_pnl < 0 else "BE")
+                    )
                     upd = {"status": status, "pnl": net_pnl}
                 else:
                     net_pnl = None
@@ -254,29 +257,14 @@ def run_ctrader_cloud_loop():
                 )
             )
 
-            all_open_tickets: set = set()
-            merged_pnl_map: dict = {}
-            for u in active_users:
-                uname = str(u.get("username") or "").strip()
-                user_cfg = cloud.get_user_settings(uname) if uname else {}
-                mode = _normalize_trade_pair(
-                    u.get("trade_pair") or user_cfg.get("trade_pair")
-                )
-                user_signals = {
-                    sym: sig
-                    for sym, sig in shared_signals.items()
-                    if _pair_allowed_for_mode(sym, mode)
-                }
-                u_tickets, u_pnl = runner.run_cycle(
-                    cloud=cloud,
-                    ai_shadow=ai_shadow,
-                    active_users=[u],
-                    weekend=weekend,
-                    admin_chat=admin_chat,
-                    shared_signals=user_signals,
-                )
-                all_open_tickets.update(u_tickets)
-                merged_pnl_map.update(u_pnl)
+            all_open_tickets, merged_pnl_map = runner.run_cycle(
+                cloud=cloud,
+                ai_shadow=ai_shadow,
+                active_users=active_users,
+                weekend=weekend,
+                admin_chat=admin_chat,
+                shared_signals=shared_signals,
+            )
 
             if weekend:
                 time.sleep(300)
