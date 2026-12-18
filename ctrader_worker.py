@@ -24,6 +24,12 @@ logging.basicConfig(
     force=True,
 )
 
+def _pair_allowed(symbol: str, trade_pair: object) -> bool:
+    mode = str(trade_pair or "All Pairs").strip().upper()
+    if mode == "ALL PAIRS" or mode not in ("GBPUSD", "XAUUSD"):
+        return True
+    return mode == str(symbol or "").strip().upper()
+
 def _is_market_weekend(now_utc: datetime) -> bool:
     return (
         (now_utc.weekday() == 4 and now_utc.hour >= 21)
@@ -99,6 +105,8 @@ def scan_public_market_signals(
                 continue
 
             for rec in recipients:
+                if not _pair_allowed(sym, rec.get("trade_pair")):
+                    continue
                 max_user_rr = max(2.0, min(5.0, float(rec.get("min_rr") or 2.0)))
                 capped_rr = min(sig["rr"], max_user_rr)
                 risk_d = abs(sig["entry"] - sig["sl"])
@@ -113,6 +121,7 @@ def scan_public_market_signals(
                 )
                 if now_ts - sent_cache.get(key, 0) < 900:
                     continue
+
                 if send_telegram_signal(
                     symbol=sym,
                     direction=sig["direction"],
@@ -260,3 +269,4 @@ def run_ctrader_cloud_loop():
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
+
