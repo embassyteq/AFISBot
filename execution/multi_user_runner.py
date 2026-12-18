@@ -83,7 +83,9 @@ class MultiUserCTraderRunner:
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
             stale_users = [
-                uname for uname in self.executors if uname not in active_usernames
+                uname
+                for uname in self.executors
+                if uname not in active_usernames
             ]
             for uname in stale_users:
                 ex = self.executors.pop(uname, None)
@@ -329,8 +331,12 @@ class MultiUserCTraderRunner:
                     continue
                 real_iso = d_info.get("close_iso") or d_info.get("open_iso")
                 upd_fields = {}
-                if real_iso and str(r.get("created_at") or "")[:19] != real_iso[:19]:
+                if (
+                    real_iso
+                    and str(r.get("created_at") or "")[:19] != real_iso[:19]
+                ):
                     upd_fields["created_at"] = real_iso
+
                 if d_info.get("pnl") is not None and r.get("pnl") is None:
                     net_p = float(d_info["pnl"])
                     upd_fields["pnl"] = net_p
@@ -349,18 +355,24 @@ class MultiUserCTraderRunner:
     def _record_closed_live_trades(
         self, ai_shadow: AFISShadowClassifier, pnl_map: dict
     ) -> None:
-        """Feeds real entry features of newly closed live cTrader positions into AI memory."""
         if not pnl_map or not hasattr(ai_shadow, "observe_closed_trade"):
             return
         updated = False
         with self._pool_lock:
             for raw_tid, net_pnl in pnl_map.items():
                 tid = int(raw_tid)
-                if tid in self._learned_live_tickets or tid not in self._live_ticket_meta:
+                if (
+                    tid in self._learned_live_tickets
+                    or tid not in self._live_ticket_meta
+                ):
                     continue
                 meta = self._live_ticket_meta.pop(tid)
                 self._learned_live_tickets.add(tid)
-                res_lbl = "TP" if float(net_pnl) > 0 else ("SL" if float(net_pnl) < 0 else "BE")
+                res_lbl = (
+                    "TP"
+                    if float(net_pnl) > 0
+                    else ("SL" if float(net_pnl) < 0 else "BE")
+                )
                 ai_shadow.observe_closed_trade(
                     symbol=meta["symbol"],
                     direction=meta["direction"],
@@ -376,7 +388,9 @@ class MultiUserCTraderRunner:
                 )
                 updated = True
         if updated and hasattr(ai_shadow, "_fit_from_records"):
-            ai_shadow._fit_from_records(list(AFISShadowClassifier._SHARED_SCAN_MEMORY.values()))
+            ai_shadow._fit_from_records(
+                list(AFISShadowClassifier._SHARED_SCAN_MEMORY.values())
+            )
             ai_shadow._save_local_backup()
 
     def _process_single_user(
@@ -477,7 +491,9 @@ class MultiUserCTraderRunner:
                 ai_prob = 0.0
                 feat_arr = None
                 stage_txt = "Syncing broker candles"
-                has_full_bars = all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4))
+                has_full_bars = all(
+                    df is not None and len(df) >= 210 for df in (m5, m15, h1, h4)
+                )
                 if has_full_bars:
                     ev = evaluate_alms_setup(
                         m5, m15, h1, h4, min_rr=min_rr_val, symbol=symbol
@@ -491,7 +507,7 @@ class MultiUserCTraderRunner:
                         ai_prob = float(
                             ai_shadow.score_setup(
                                 m15, h1, h4, sig["rr"],
-                                symbol=symbol, direction=sig["direction"]
+                                symbol=symbol, direction=sig["direction"],
                             ).get("ai_win_prob", 0.0)
                         )
 
@@ -548,7 +564,9 @@ class MultiUserCTraderRunner:
                 )
                 if not ai_ok:
                     pair_notes.append(f"{symbol} skipped: {ai_reason}")
-                    logging.warning("AI blocked [%s] %s: %s", uname, symbol, ai_reason)
+                    logging.warning(
+                        "AI blocked [%s] %s: %s", uname, symbol, ai_reason
+                    )
                     continue
 
                 exec_res = verifier.execute_verified_order(
@@ -578,16 +596,23 @@ class MultiUserCTraderRunner:
                     self._live_ticket_meta[tid] = {
                         "symbol": symbol,
                         "direction": sig["direction"],
-                        "entry_time": exec_res.get("open_iso") or datetime.now(timezone.utc).isoformat(),
+                        "entry_time": exec_res.get("open_iso")
+                        or datetime.now(timezone.utc).isoformat(),
                         "entry": exec_res["entry"],
                         "sl": exec_res["sl"],
                         "tp": exec_res["tp"],
                         "rr": sig["rr"],
                         "setup_model": sig.get("setup_model", ""),
-                        "features": [float(v) for v in feat_arr.flatten()] if feat_arr is not None else None,
+                        "features": (
+                            [float(v) for v in feat_arr.flatten()]
+                            if feat_arr is not None
+                            else None
+                        ),
                     }
 
-                pair_notes.append(f"{symbol}: Placed #{tid} (1:{int(sig['rr'])})")
+                pair_notes.append(
+                    f"{symbol}: Placed #{tid} (1:{int(sig['rr'])})"
+                )
                 open_tickets.add(tid)
                 if chat_id:
                     send_telegram_signal(
@@ -604,11 +629,12 @@ class MultiUserCTraderRunner:
                         chat_id=chat_id,
                     )
 
-            if ex.open_positions:
-                ex.trail_breakeven_positions(latest_prices)
-
             pair_label = " & ".join(active_pairs)
-            status_line = " | ".join(pair_notes) if pair_notes else f"Connected • Scanning {pair_label}"
+            status_line = (
+                " | ".join(pair_notes)
+                if pair_notes
+                else f"Connected • Scanning {pair_label}"
+            )
             self._update_telemetry(
                 cloud,
                 uname,
