@@ -95,6 +95,15 @@ def _extract_trade_date(row: dict, user_zi) -> str:
         return sval
     return "-"
 
+def _filter_status_msg_by_pair(status_msg: str, trade_pair: str) -> str:
+    msg = str(status_msg or "").strip()
+    mode = str(trade_pair or "All Pairs").strip().upper()
+    if not msg or "|" not in msg or mode not in ("GBPUSD", "XAUUSD"):
+        return msg
+    parts = [p.strip() for p in msg.split("|") if p.strip()]
+    matched = [p for p in parts if p.upper().startswith(f"{mode}:")]
+    return " | ".join(matched) if matched else msg
+
 def _compute_trade_rr_display(row: dict) -> str:
     try:
         entry = float(row.get("entry_price") or 0.0)
@@ -103,14 +112,14 @@ def _compute_trade_rr_display(row: dict) -> str:
         stop_dist = abs(entry - sl)
         reward_dist = abs(tp - entry)
         if stop_dist > 0 and reward_dist > 0:
-            exact_rr = round(reward_dist / stop_dist, 1)
+            exact_rr = round(reward_dist / stop_dist, 2)
             return f"1:{exact_rr:g}"
     except Exception:
         pass
     raw_rr = row.get("rr_ratio")
     if raw_rr is not None and str(raw_rr).strip() != "":
         try:
-            return f"1:{float(raw_rr):g}"
+            return f"1:{round(float(raw_rr), 2):g}"
         except Exception:
             return f"1:{raw_rr}"
     return "-"
@@ -122,8 +131,8 @@ def _format_journal_result(status_up: str, pnl_val: float | None) -> tuple[str, 
         return "TP", True, False
     if status_up in ("LOSS", "SL") or (pnl_val is not None and pnl_val < 0):
         return "SL", False, True
-    if status_up in ("BE", "CLOSED") or (pnl_val is not None and pnl_val == 0):
-        return "BE", False, False
+    if status_up == "CLOSED":
+        return ("TP", True, False) if (pnl_val or 0.0) >= 0 else ("SL", False, True)
     return status_up or "-", False, False
 
 def _build_execution_notice(cfg: dict, raw_status: str, status_msg: str) -> str:
@@ -170,6 +179,7 @@ async def dashboard_page(
     )
     user_zi = get_user_timezone()
     trades, open_trades = [], []
+
     if not df.empty:
         for row in df.to_dict(orient="records"):
             status_up = str(row.get("status") or "").upper()
@@ -211,27 +221,20 @@ async def dashboard_page(
         raw_status = "PENDING"
 
     cfg = cloud.get_user_settings(user["username"])
-    status_msg = profile.get("ctrader_status_msg") or ""
+    raw_msg = profile.get("ctrader_status_msg") or ""
+    status_msg = _filter_status_msg_by_pair(raw_msg, cfg.get("trade_pair") or "All Pairs")
     exec_notice = _build_execution_notice(cfg, raw_status, status_msg)
 
     ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
     ctx.update({
         "win_rate_label": get_home_win_rate(),
-        "cfg": cfg,
-        "profile": profile,
-        "license_status": lic_status,
+        "cfg": cfg, "profile": profile, "license_status": lic_status,
         "telegram_chat_id": profile.get("telegram_chat_id", ""),
-        "expiry_warning": exp_warn,
-        "db_connected": cloud.is_connected(),
-        "trades": trades,
-        "open_trades": open_trades,
-        "exec_notice": exec_notice,
-        "show_all": show_all,
-        "flash_section": section,
-        "flash_ok": ok,
-        "flash_warn": warn,
-        "scan_data": scan_data,
-        "ctrader_status": raw_status,
+        "expiry_warning": exp_warn, "db_connected": cloud.is_connected(),
+        "trades": trades, "open_trades": open_trades,
+        "exec_notice": exec_notice, "show_all": show_all,
+        "flash_section": section, "flash_ok": ok, "flash_warn": warn,
+        "scan_data": scan_data, "ctrader_status": raw_status,
         "ctrader_status_msg": status_msg,
         "ctrader_equity": float(profile.get("ctrader_equity") or 0.0),
         "ctrader_last_scan": last_scan_local,
@@ -248,9 +251,5 @@ async def expired_page(request: Request):
     profile, _, lic_status, _ = get_profile_and_status(user)
     exp_str = format_local_dt(profile["expires_at"]) if profile.get("expires_at") else ""
     ctx = get_base_context(request, "AFISBot Client", "AFISBot Client", user)
-    ctx.update({
-        "win_rate_label": get_home_win_rate(),
-        "exp_str": exp_str,
-        "license_status": lic_status,
-    })
+    ctx.update({"win_rate_label": get_home_win_rate(), "exp_str": exp_str, "license_status": lic_status})
     return templates.TemplateResponse("expired.html", ctx)
