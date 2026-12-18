@@ -2,6 +2,14 @@
 {% block page_css %}
 <link rel="stylesheet" href="/static/css/dashboard.css?v=2" />
 <style>
+  :root {
+    --table-grid-line: rgba(255, 255, 255, 0.16);
+  }
+  [data-theme="light"],
+  html.light,
+  body.light {
+    --table-grid-line: rgba(0, 0, 0, 0.08);
+  }
   .perm-table-box {
     padding: 12px;
     overflow: hidden;
@@ -25,14 +33,14 @@
     top: 0;
     z-index: 2;
     background: var(--surface, #18191c);
-    border-bottom: 1px solid var(--border, #262626);
+    border-bottom: 1px solid var(--table-grid-line);
   }
   .perm-table-box .bt-table tbody td {
-    border-bottom: 1px solid var(--border, #262626);
+    border-bottom: 1px solid var(--table-grid-line);
   }
   .perm-table-box .bt-table th:not(:last-child),
   .perm-table-box .bt-table td:not(:last-child) {
-    border-right: 1px solid var(--border, #262626);
+    border-right: 1px solid var(--table-grid-line);
   }
 </style>
 {% endblock %}
