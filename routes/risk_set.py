@@ -6,20 +6,22 @@ from routes.dash_render import dash_redirect
 
 router = APIRouter()
 
-ALLOWED_TRADE_PAIRS = ("TRADE ALL", "GBPUSD", "XAUUSD")
+ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
 
 
 def normalize_trade_pair(value: str) -> str:
-    cleaned = str(value or "TRADE ALL").strip().upper()
-    if cleaned in ALLOWED_TRADE_PAIRS:
+    cleaned = str(value or "All Pairs").strip().upper()
+    if cleaned in ("ALL PAIRS", "TRADE ALL"):
+        return "All Pairs"
+    if cleaned in ("GBPUSD", "XAUUSD"):
         return cleaned
-    return "TRADE ALL"
+    return "All Pairs"
 
 
 @router.post("/dashboard/risk")
 async def save_risk(
     request: Request,
-    trade_pair: str = Form("TRADE ALL"),
+    trade_pair: str = Form("All Pairs"),
     risk_per_trade_pct: float = Form(0.0),
     min_rr: float = Form(2.0),
     max_daily_trades: int = Form(0),
