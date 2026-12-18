@@ -1,6 +1,17 @@
 {% extends "base.html" %}
 {% block page_css %}
 <link rel="stylesheet" href="/static/css/dashboard.css?v=2" />
+<style>
+  .perm-table-box {
+    padding: 12px;
+    overflow: hidden;
+  }
+  .perm-table-box .table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+</style>
 {% endblock %}
 {% block content %}
 <div>
@@ -163,42 +174,40 @@
     </div>
 
     <h3 class="sub-heading">3. 59-Day Backtest Performance</h3>
-    <details class="support-accordion">
-      <summary>📊 {{ item.sym }} 59-Day Stats [{{ item.bt_count }} Trades | Net: ${{ item.bt_net }}]</summary>
-      <div class="support-body">
-        {% if item.bt_rows %}
-        <div class="grid-2" style="margin-bottom: 10px;">
-          <div class="bt-stat-box"><div class="bt-stat-lbl">Initial Amount</div><div class="bt-stat-val">$10,000.00</div></div>
-          <div class="bt-stat-box"><div class="bt-stat-lbl">Net P&amp;L</div><div class="bt-stat-val">${{ item.bt_net }}</div></div>
-          <div class="bt-stat-box"><div class="bt-stat-lbl">Trades</div><div class="bt-stat-val">{{ item.bt_count }}</div></div>
-          <div class="bt-stat-box"><div class="bt-stat-lbl">Win Rate</div><div class="bt-stat-val">{{ item.bt_wr }}%</div></div>
-        </div>
-        <div class="table-scroll">
-          <table class="bt-table">
-            <thead>
-              <tr><th>Date</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>Result</th><th>P&amp;L</th></tr>
-            </thead>
-            <tbody>
-              {% for r in item.bt_rows %}
-              <tr>
-                <td>{{ r.entry_time }}</td>
-                <td>{{ r.direction }}</td>
-                <td>{{ r.entry }}</td>
-                <td>{{ r.sl }}</td>
-                <td>{{ r.tp }}</td>
-                <td>1:{{ r.rr }}</td>
-                <td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">{{ r.result }}</td>
-                <td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">${{ r.pnl }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% else %}
-        <div class="info-banner">0 setups passed all strict strategy filters in the last 59 days.</div>
-        {% endif %}
+    <div class="card perm-table-box">
+      <p style="font-size: 13.5px; font-weight: 700; margin-bottom: 10px;">📊 {{ item.sym }} 59-Day Stats [{{ item.bt_count }} Trades | Net: ${{ item.bt_net }}]</p>
+      {% if item.bt_rows %}
+      <div class="grid-2" style="margin-bottom: 10px;">
+        <div class="bt-stat-box"><div class="bt-stat-lbl">Initial Amount</div><div class="bt-stat-val">$10,000.00</div></div>
+        <div class="bt-stat-box"><div class="bt-stat-lbl">Net P&amp;L</div><div class="bt-stat-val">${{ item.bt_net }}</div></div>
+        <div class="bt-stat-box"><div class="bt-stat-lbl">Trades</div><div class="bt-stat-val">{{ item.bt_count }}</div></div>
+        <div class="bt-stat-box"><div class="bt-stat-lbl">Win Rate</div><div class="bt-stat-val">{{ item.bt_wr }}%</div></div>
       </div>
-    </details>
+      <div class="table-scroll">
+        <table class="bt-table">
+          <thead>
+            <tr><th>Date</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>Result</th><th>P&amp;L</th></tr>
+          </thead>
+          <tbody>
+            {% for r in item.bt_rows %}
+            <tr>
+              <td>{{ r.entry_time }}</td>
+              <td>{{ r.direction }}</td>
+              <td>{{ r.entry }}</td>
+              <td>{{ r.sl }}</td>
+              <td>{{ r.tp }}</td>
+              <td>1:{{ r.rr }}</td>
+              <td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">{{ r.result }}</td>
+              <td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">${{ r.pnl }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="info-banner">0 setups passed all strict strategy filters in the last 59 days.</div>
+      {% endif %}
+    </div>
     {% endfor %}
   </div>
   {% endif %}
@@ -214,53 +223,51 @@
 </a>
 {% endif %}
 
-<details class="support-accordion">
-  <summary>📡 Live Trade Journal [{{ trades|length if trades else 0 }} Trades]</summary>
-  <div class="support-body">
-    <div id="liveJournalContainer">
-      {% if trades %}
-      <div class="table-scroll">
-        <table class="bt-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              {% if user.is_owner %}<th>Account</th>{% endif %}
-              <th>Pair</th>
-              <th>Side</th>
-              <th>Entry</th>
-              <th>SL</th>
-              <th>TP</th>
-              <th>R:R</th>
-              <th>AI Shadow</th>
-              <th>Result</th>
-              <th>P&amp;L</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for t in trades %}
-            <tr>
-              <td>{{ t.date_str }}</td>
-              {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
-              <td><strong>{{ t.symbol }}</strong></td>
-              <td>{{ t.direction }}</td>
-              <td>{{ t.entry_price }}</td>
-              <td>{{ t.stop_loss }}</td>
-              <td>{{ t.take_profit }}</td>
-              <td>{{ t.rr_display }}</td>
-              <td>{{ t.ai_str }}</td>
-              <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
-              <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% else %}
-      <div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>
-      {% endif %}
+<div class="card perm-table-box">
+  <p style="font-size: 13.5px; font-weight: 700; margin-bottom: 10px;">📡 Live Trade Journal [{{ trades|length if trades else 0 }} Trades]</p>
+  <div id="liveJournalContainer">
+    {% if trades %}
+    <div class="table-scroll">
+      <table class="bt-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            {% if user.is_owner %}<th>Account</th>{% endif %}
+            <th>Pair</th>
+            <th>Side</th>
+            <th>Entry</th>
+            <th>SL</th>
+            <th>TP</th>
+            <th>R:R</th>
+            <th>AI Shadow</th>
+            <th>Result</th>
+            <th>P&amp;L</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in trades %}
+          <tr>
+            <td>{{ t.date_str }}</td>
+            {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
+            <td><strong>{{ t.symbol }}</strong></td>
+            <td>{{ t.direction }}</td>
+            <td>{{ t.entry_price }}</td>
+            <td>{{ t.stop_loss }}</td>
+            <td>{{ t.take_profit }}</td>
+            <td>{{ t.rr_display }}</td>
+            <td>{{ t.ai_str }}</td>
+            <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
+            <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
+    {% else %}
+    <div class="info-banner">No live trades logged yet. Once your MT5 or cTrader engine executes a trade, it appears here automatically.</div>
+    {% endif %}
   </div>
-</details>
+</div>
 
 <hr class="divider" />
 
@@ -322,17 +329,11 @@
 
 <script>
 (function () {
-  function closeAllExtenders() {
-    document.querySelectorAll("details.support-accordion").forEach(function (el) { el.removeAttribute("open"); });
-  }
-  closeAllExtenders();
-  window.addEventListener("pageshow", closeAllExtenders);
-  var startY = 0;
-  window.addEventListener("touchstart", function (e) { startY = window.scrollY <= 0 && e.touches.length ? e.touches[0].clientY : 0; }, { passive: true });
-  window.addEventListener("touchmove", function (e) { if (startY && window.scrollY <= 0 && e.touches.length && e.touches[0].clientY - startY > 60) { closeAllExtenders(); startY = 0; } }, { passive: true });
   var sec = "{{ flash_section or '' }}";
-  if (sec) { var target = document.getElementById("sec-" + sec); if (target) target.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  if (sec) {
+    var target = document.getElementById("sec-" + sec);
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 })();
 </script>
 {% endblock %}
-
