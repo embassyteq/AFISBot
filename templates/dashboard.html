@@ -125,7 +125,7 @@
   {% endif %}
   <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit Risk and Execution</p>
   <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Configure Settings</button>
-  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.trade_pair or 'All Pairs' }} | {{ cfg.risk_per_trade_pct if cfg.risk_per_trade_pct is not none else '-' }}% Risk | 1:{{ cfg.min_rr if cfg.min_rr is not none else '-' }} R:R | {{ cfg.max_daily_trades if cfg.max_daily_trades is not none else '-' }} Daily | {{ cfg.max_open_trades if cfg.max_open_trades is not none else '-' }} Open | {{ cfg.daily_loss_limit_pct if cfg.daily_loss_limit_pct is not none else '-' }}% Daily Loss | GBP SL {{ cfg.gbpusd_sl_min_pips if cfg.gbpusd_sl_min_pips is not none else '-' }}-{{ cfg.gbpusd_sl_max_pips if cfg.gbpusd_sl_max_pips is not none else '-' }}p | XAU SL ${{ cfg.xauusd_sl_min_usd if cfg.xauusd_sl_min_usd is not none else '-' }}-${{ cfg.xauusd_sl_max_usd if cfg.xauusd_sl_max_usd is not none else '-' }}</strong></p>
+  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.trade_pair or 'All Pairs' }} | {{ cfg.risk_per_trade_pct if cfg.risk_per_trade_pct is not none else '-' }}% Risk | 1:{{ cfg.min_rr if cfg.min_rr is not none else '-' }} R:R | {{ cfg.max_daily_trades if cfg.max_daily_trades is not none else '-' }} Daily | {{ cfg.max_open_trades if cfg.max_open_trades is not none else '-' }} Open | {{ cfg.daily_loss_limit_pct if cfg.daily_loss_limit_pct is not none else '-' }}% Daily Loss | GBP SL {{ cfg.gbpusd_sl_min_pips if cfg.gbpusd_sl_min_pips is not none else '-' }}-{{ cfg.gbpusd_sl_max_pips if cfg.gbpusd_sl_max_pips is not none else '-' }}p | XAU SL ${{ cfg.xauusd_sl_min_usd if cfg.xauusd_sl_min_usd is not none else '-' }}-${{ cfg.xauusd_sl_max_usd if cfg.xauusd_sl_max_usd is not none else '-' }} | BE: {{ 'On' if cfg.use_be else 'Off' }}</strong></p>
 </div>
 
 <hr class="divider" />
@@ -297,6 +297,11 @@
       <input type="number" step="any" name="xauusd_sl_min_usd" value="{{ cfg.xauusd_sl_min_usd if cfg.xauusd_sl_min_usd is not none else '' }}" />
       <label class="field-label">XAUUSD SL Max [$]</label>
       <input type="number" step="any" name="xauusd_sl_max_usd" value="{{ cfg.xauusd_sl_max_usd if cfg.xauusd_sl_max_usd is not none else '' }}" />
+      <label class="toggle-row" style="cursor: pointer;">
+        <input type="checkbox" name="use_be" value="1" {% if cfg.use_be %}checked{% endif %} style="display: none;" onchange="this.nextElementSibling.classList.toggle('on', this.checked);" />
+        <span class="toggle-pill {{ 'on' if cfg.use_be else '' }}"></span>
+        <span>Use Break-Even [BE]</span>
+      </label>
       <button type="submit" class="btn-primary">💾 Save Settings</button>
     </form>
   </div>
