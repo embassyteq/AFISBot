@@ -30,6 +30,11 @@ def _parse_optional_int(raw: object) -> int | None:
     val = int(float(txt))
     return val if val > 0 else None
 
+def _parse_bool(raw: object) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    return str(raw if raw is not None else "").strip().lower() in ("1", "true", "on", "yes")
+
 def build_user_risk_policy(raw: dict | None) -> dict:
     src = raw if isinstance(raw, dict) else {}
     return {
@@ -44,6 +49,7 @@ def build_user_risk_policy(raw: dict | None) -> dict:
         "gbpusd_sl_max_pips": _parse_optional_float(src.get("gbpusd_sl_max_pips")),
         "xauusd_sl_min_usd": _parse_optional_float(src.get("xauusd_sl_min_usd")),
         "xauusd_sl_max_usd": _parse_optional_float(src.get("xauusd_sl_max_usd")),
+        "use_be": _parse_bool(src.get("use_be", False)),
     }
 
 def load_user_risk_policy(cloud_client, username: str) -> dict:
@@ -74,6 +80,7 @@ async def save_risk(
     gbpusd_sl_max_pips: str = Form(""),
     xauusd_sl_min_usd: str = Form(""),
     xauusd_sl_max_usd: str = Form(""),
+    use_be: str = Form("0"),
 ):
     user = get_current_user(request)
     if not user:
@@ -93,6 +100,7 @@ async def save_risk(
             "gbpusd_sl_max_pips": gbpusd_sl_max_pips,
             "xauusd_sl_min_usd": xauusd_sl_min_usd,
             "xauusd_sl_max_usd": xauusd_sl_max_usd,
+            "use_be": use_be,
         }
     )
     cloud.update_user_settings(user["username"], new_cfg, is_owner=is_own)
