@@ -72,8 +72,12 @@ def _scan_single_pair_sync(
         )
 
     ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr, symbol=sym)
-    rr_in = ev["signal"]["rr"] if ev["signal"] else scan_rr
-    ai_p = ai_shadow.score_setup(m15, h1, h4, rr_in)["ai_win_prob"]
+    sig = ev.get("signal")
+    rr_in = sig["rr"] if sig else scan_rr
+    dir_in = sig["direction"] if sig else ("BULLISH" in str(ev.get("h1", "")).upper() and "BUY" or "SELL")
+    ai_p = ai_shadow.score_setup(
+        m15, h1, h4, rr_in, symbol=sym, direction=dir_in, setup_context=sig
+    )["ai_win_prob"]
     t_df, bal = run_mobile_backtest(
         m5, m15, h1, h4, scan_risk, scan_rr,
         max_daily_trades=scan_daily_cap,
@@ -125,16 +129,15 @@ def _scan_single_pair_sync(
     }
 
     qual = None
-    if ev.get("signal"):
-        s = ev["signal"]
+    if sig:
         qual = {
             "sym": sym,
-            "direction": s["direction"],
-            "rr": f"{float(s['rr']):g}",
+            "direction": sig["direction"],
+            "rr": f"{float(sig['rr']):g}",
             "ai_prob": ai_p,
-            "entry": f"{s['entry']:.{digits}f}",
-            "sl": f"{s['sl']:.{digits}f}",
-            "tp": f"{s['tp']:.{digits}f}",
+            "entry": f"{sig['entry']:.{digits}f}",
+            "sl": f"{sig['sl']:.{digits}f}",
+            "tp": f"{sig['tp']:.{digits}f}",
         }
     return pair_card, qual
 
@@ -168,3 +171,4 @@ async def run_scanner(request: Request, symbol: str = Form("GBPUSD")):
         section="scan",
         scan_data={"scanned_sym": sym_clean, "best": qual, "pairs": [pair_card]},
     )
+
