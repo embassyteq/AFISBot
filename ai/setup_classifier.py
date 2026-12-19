@@ -22,10 +22,6 @@ BACKUP_PATH = "/tmp/afis_ai_memory_backup.json"
 class AFISShadowClassifier:
     """
     Evidence-Based Self-Learning AI Setup Evaluator.
-    - Learns exclusively from real recorded entry features (zero synthetic/proxy fabrication).
-    - Maintains separate per-symbol ensembles (GBPUSD vs XAUUSD).
-    - Validates updates chronologically (80/20 walk-forward) with automatic rollback on degradation.
-    - Detects repeating losing patterns via feature-vector cosine similarity.
     """
     _SHARED_SCAN_MEMORY: dict[str, dict] = {}
     _FEATURE_CACHE: dict[str, list[float]] = {}
@@ -59,7 +55,6 @@ class AFISShadowClassifier:
         self.loss_summary: str = "Evidence priors active (awaiting >=12 closed trades)"
         self._model_lock = threading.RLock()
         self._load_local_backup()
-
     @classmethod
     def _snapshot_memory(cls) -> list[dict]:
         with cls._MEMORY_LOCK:
@@ -117,7 +112,6 @@ class AFISShadowClassifier:
     def _synthetic_ticket(rk: str) -> int:
         digest = hashlib.sha256(rk.encode("utf-8")).hexdigest()
         return -(100_000_000 + (int(digest[:12], 16) % 899_999_999))
-
     def _save_local_backup(self) -> None:
         try:
             with AFISShadowClassifier._MEMORY_LOCK:
@@ -155,7 +149,6 @@ class AFISShadowClassifier:
                     self._fit_from_records(self._snapshot_memory())
         except Exception:
             pass
-
     def extract_features(
         self,
         m15: pd.DataFrame,
@@ -166,7 +159,6 @@ class AFISShadowClassifier:
         direction: str = "",
         setup_context: dict | None = None,
     ) -> np.ndarray:
-        # Strategy modules trim the final potentially-forming bar; AI must use the same bars.
         m15_c = m15.iloc[:-1].copy() if m15 is not None and len(m15) > 1 else m15
         h1_c = h1.iloc[:-1].copy() if h1 is not None and len(h1) > 1 else h1
         h4_c = h4.iloc[:-1].copy() if h4 is not None and len(h4) > 1 else h4
@@ -225,12 +217,7 @@ class AFISShadowClassifier:
             stop_anchor_code,
         ]
         return np.array([vec], dtype=float)
-
     def _prior_probability(self, X: np.ndarray) -> dict:
-        """
-        Deterministic evidence-based prior used ONLY when real closed-trade samples < 12.
-        Never fabricates fake training rows.
-        """
         h4_adx, h1_adx, m15_adx, h4_sep, h1_sep, atr_ratio, slope_v, rr_ratio, sess_sc, dir_num = X[0][:10]
         score = 0.52
         score += np.clip((h4_adx - 22.0) * 0.003, -0.06, 0.08)
@@ -293,7 +280,8 @@ class AFISShadowClassifier:
             if outcome == 0 and sl_val > 0 and tp_val > 0:
                 new_blocked.add(self._setup_sig(sym, side, sl_val, tp_val))
 
-            rr_tier = max(2, min(5, int(round(float(r.get("rr_ratio") or r.get("rr") or 2.0)))))
+            raw_rr = float(r.get("rr_ratio") or r.get("rr") or 0.0)
+            rr_bucket = f"1:{max(1, int(round(raw_rr)))}" if raw_rr > 0 else "1:NA"
             dt_ref = datetime.now(timezone.utc)
             c_at = str(r.get("created_at") or r.get("entry_time") or "").strip()
             if c_at:
@@ -304,7 +292,7 @@ class AFISShadowClassifier:
             sess_name, _ = self._session_info(dt_ref)
 
             for key in (
-                f"{sym}|{side}|1:{rr_tier}",
+                f"{sym}|{side}|{rr_bucket}",
                 f"{sym}|{side}|{sess_name}",
                 f"{sym}|{side}|{setup_mdl}",
             ):
@@ -381,7 +369,6 @@ class AFISShadowClassifier:
             )
         else:
             self.loss_summary = f"Collecting real features ({total_real_samples}/12 needed) • Priors active"
-
     def observe_closed_trade(
         self,
         symbol: str,
@@ -399,7 +386,6 @@ class AFISShadowClassifier:
         ticket: int | None = None,
         setup_event_id: str = "",
     ) -> None:
-        """Records a closed trade with its original entry features and stable identity."""
         res_u = str(result or "").upper()
         st_db = "WIN" if (res_u == "TP" or pnl > 0) else ("LOSS" if (res_u == "SL" or pnl < 0) else "BE")
         sym_up = self._norm_sym(symbol)
@@ -453,14 +439,13 @@ class AFISShadowClassifier:
                 "entry_price": float(row.get("entry", 0.0)),
                 "stop_loss": float(row.get("sl", 0.0)),
                 "take_profit": float(row.get("tp", 0.0)),
-                "rr_ratio": float(row.get("rr", 2.0)),
+                "rr_ratio": float(row.get("rr") or 0.0),
                 "setup_model": str(row.get("setup_model", "")),
                 "setup_event_id": str(row.get("setup_event_id", "")),
                 "ai_win_prob": 0.0,
                 "status": st_db,
                 "pnl": round(pnl_v, 2),
             }
-
             rk = self._record_key(rec)
             rec["ticket"] = self._synthetic_ticket(rk)
             feats = row.get("features")
@@ -485,7 +470,6 @@ class AFISShadowClassifier:
                 ).execute()
             except Exception as e:
                 logging.warning("AI Supabase memory sync warning: %s", e)
-
     def train_from_history(self, cloud, force: bool = False) -> None:
         with AFISShadowClassifier._MEMORY_LOCK:
             merged: dict[str, dict] = dict(AFISShadowClassifier._SHARED_SCAN_MEMORY)
@@ -560,7 +544,6 @@ class AFISShadowClassifier:
         if len(similar_losses) >= 4 and len(similar_losses) > len(similar_wins) * 2:
             return 5.0, f"Similar losing pattern caution ({len(similar_losses)} losses vs {len(similar_wins)} wins)"
         return 0.0, ""
-
     def score_setup(
         self,
         m15: pd.DataFrame,
@@ -620,8 +603,6 @@ class AFISShadowClassifier:
         if penalty >= 100.0:
             return False, sim_reason
 
-        # Broad symbol/session/RR buckets are diagnostic only; they are not reliable enough
-        # to blacklist an otherwise distinct setup. Model scores are not calibrated probabilities.
         if penalty > 0 and penalty < 100.0:
             return True, sim_reason
         return True, (sim_reason if sim_reason else "OK (no statistically strong matching loss pattern)")
