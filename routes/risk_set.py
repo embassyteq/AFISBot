@@ -88,24 +88,30 @@ async def save_risk(
         return RedirectResponse(url="/", status_code=303)
     is_own = bool(user.get("is_owner", False))
     cfg = cloud.get_user_settings(user["username"])
-    new_cfg = build_user_risk_policy(
-        {
-            "bot_running": cfg.get("bot_running", True),
-            "trade_pair": trade_pair,
-            "risk_per_trade_pct": risk_per_trade_pct,
-            "min_rr": min_rr,
-            "max_daily_trades": max_daily_trades,
-            "max_open_trades": max_open_trades,
-            "daily_loss_limit_pct": daily_loss_limit_pct,
-            "gbpusd_sl_min_pips": gbpusd_sl_min_pips,
-            "gbpusd_sl_max_pips": gbpusd_sl_max_pips,
-            "xauusd_sl_min_usd": xauusd_sl_min_usd,
-            "xauusd_sl_max_usd": xauusd_sl_max_usd,
-            "fvg_cooldown_minutes": fvg_cooldown_minutes,
-            "use_be": use_be,
-        }
-    )
+    try:
+        new_cfg = build_user_risk_policy(
+            {
+                "bot_running": cfg.get("bot_running", True),
+                "trade_pair": trade_pair,
+                "risk_per_trade_pct": risk_per_trade_pct,
+                "min_rr": min_rr,
+                "max_daily_trades": max_daily_trades,
+                "max_open_trades": max_open_trades,
+                "daily_loss_limit_pct": daily_loss_limit_pct,
+                "gbpusd_sl_min_pips": gbpusd_sl_min_pips,
+                "gbpusd_sl_max_pips": gbpusd_sl_max_pips,
+                "xauusd_sl_min_usd": xauusd_sl_min_usd,
+                "xauusd_sl_max_usd": xauusd_sl_max_usd,
+                "fvg_cooldown_minutes": fvg_cooldown_minutes,
+                "use_be": use_be,
+            }
+        )
+    except ValueError:
+        return dash_redirect(section="risk", warn="Invalid numeric value in risk settings")
+
     cloud.update_user_settings(user["username"], new_cfg, is_owner=is_own)
+    if cloud.last_error:
+        return dash_redirect(section="risk", warn=f"Save failed: {cloud.last_error}")
     if is_own:
         cloud.update_control_state(
             new_cfg["bot_running"],
