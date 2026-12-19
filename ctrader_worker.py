@@ -3,8 +3,9 @@ import sys
 import time
 import logging
 from datetime import datetime, timezone
-import pandas as pd
-import yfinance as yf
+from ctrader_open_api.messages.OpenApiModelMessages_pb2 import (
+    ProtoOATrendbarPeriod,
+)
 
 from core.alms_engine import evaluate_alms_setup
 from ai.setup_classifier import AFISShadowClassifier
@@ -37,9 +38,30 @@ def _is_market_weekend(now_utc: datetime) -> bool:
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
+
+def _pick_connected_executor(
+    runner: MultiUserCTraderRunner,
+    active_users: list[dict],
+):
+    owner_names = {
+        str(u.get("username") or "").strip()
+        for u in active_users
+        if u.get("is_owner")
+    }
+    executors = getattr(runner, "executors", None) or {}
+    for uname in owner_names:
+        ex = executors.get(uname)
+        if ex is not None and ex.ensure_connected():
+            return ex
+    for ex in list(executors.values()):
+        if ex is not None and ex.ensure_connected():
+            return ex
+    return None
 def scan_public_market_signals(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
+    runner: MultiUserCTraderRunner,
+    active_users: list[dict],
     ai_shadow: AFISShadowClassifier,
     sent_cache: dict,
 ) -> dict:
@@ -49,35 +71,18 @@ def scan_public_market_signals(
         if shard.is_leader
         else []
     )
+    broker_ex = _pick_connected_executor(runner, active_users)
+    if broker_ex is None:
+        return qualified_signals
 
-    pairs = {"GBPUSD": "GBPUSD=X", "XAUUSD": "GC=F"}
-    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
-    ren = {"Open": "open", "High": "high", "Low": "low", "Close": "close"}
-    cols = ["open", "high", "low", "close"]
     now_ts = time.time()
-
-    for sym, ticker in pairs.items():
+    for sym in ("GBPUSD", "XAUUSD"):
         try:
-            raw_m5 = yf.download(
-                ticker, period="10d", interval="5m",
-                auto_adjust=True, progress=False,
-            )
-            raw_1h = yf.download(
-                ticker, period="60d", interval="1h",
-                auto_adjust=True, progress=False,
-            )
-            if raw_m5 is None or raw_m5.empty or raw_1h is None or raw_1h.empty:
-                continue
-            if isinstance(raw_m5.columns, pd.MultiIndex):
-                raw_m5.columns = raw_m5.columns.get_level_values(0)
-            if isinstance(raw_1h.columns, pd.MultiIndex):
-                raw_1h.columns = raw_1h.columns.get_level_values(0)
-
-            m5 = raw_m5.rename(columns=ren)[cols].dropna()
-            h1 = raw_1h.rename(columns=ren)[cols].dropna()
-            m15 = m5.resample("15min").agg(agg).dropna()
-            h4 = h1.resample("4h").agg(agg).dropna()
-            if any(len(df) < 50 for df in (m5, m15, h1, h4)):
+            m5 = broker_ex.get_ohlcv(sym, ProtoOATrendbarPeriod.M5, 250)
+            m15 = broker_ex.get_ohlcv(sym, ProtoOATrendbarPeriod.M15, 250)
+            h1 = broker_ex.get_ohlcv(sym, ProtoOATrendbarPeriod.H1, 250)
+            h4 = broker_ex.get_ohlcv(sym, ProtoOATrendbarPeriod.H4, 250)
+            if any(df is None or len(df) < 50 for df in (m5, m15, h1, h4)):
                 continue
 
             ev = evaluate_alms_setup(
@@ -100,7 +105,6 @@ def scan_public_market_signals(
             }
             if not shard.is_leader or not recipients:
                 continue
-
             for rec in recipients:
                 if not _pair_allowed(sym, rec.get("trade_pair")):
                     continue
@@ -129,9 +133,10 @@ def scan_public_market_signals(
                 ):
                     sent_cache[key] = now_ts
         except Exception as e:
-            logging.warning(f"Public scanner warning ({sym}): {e}")
+            logging.warning(f"Public broker scanner warning ({sym}): {e}")
 
     return qualified_signals
+
 def sync_closed_ctrader_trades(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
@@ -228,22 +233,19 @@ def run_ctrader_cloud_loop():
                 if uname and cid:
                     chat_by_user[uname] = cid
 
-            shared_signals = (
-                {}
-                if weekend
-                else scan_public_market_signals(
-                    cloud, shard, ai_shadow, telegram_sent_cache
-                )
-            )
-
             all_open_tickets, merged_pnl_map = runner.run_cycle(
                 cloud=cloud,
                 ai_shadow=ai_shadow,
                 active_users=active_users,
                 weekend=weekend,
                 admin_chat=admin_chat,
-                shared_signals=shared_signals,
+                shared_signals={},
             )
+
+            if not weekend:
+                scan_public_market_signals(
+                    cloud, shard, runner, active_users, ai_shadow, telegram_sent_cache
+                )
 
             if weekend:
                 time.sleep(300)
