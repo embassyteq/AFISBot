@@ -26,7 +26,6 @@ from execution.preflight_check import (
 TcpProtocol.MAX_LENGTH = 10 * 1024 * 1024
 MAX_CLOSED_CACHE = 500
 
-
 @dataclass
 class SymbolSpec:
     symbol_id: int
@@ -40,7 +39,6 @@ class SymbolSpec:
     base_asset_id: int
     quote_asset_id: int
     trading_mode: int
-
 
 class CTraderOpenAPIExecutor:
     ALIASES = {
@@ -63,7 +61,6 @@ class CTraderOpenAPIExecutor:
         max_spread_to_stop: float = 0.15,
     ):
         self.client_id = client_id
-
         self.client_secret = client_secret
         self.access_token = access_token
         self.account_id = int(account_id)
@@ -125,7 +122,6 @@ class CTraderOpenAPIExecutor:
         self._bar_results: Dict[str, pd.DataFrame] = {}
         self._pending_orders: Dict[str, threading.Event] = {}
         self._order_results: Dict[str, dict] = {}
-
     def _send_now(self, req, client_msg_id: Optional[str] = None) -> None:
         if not self.client:
             return
@@ -188,7 +184,6 @@ class CTraderOpenAPIExecutor:
             reactor.callFromThread(self._stop_old_client_now)
         else:
             self._stop_old_client_now()
-
     def _reset_auth_state(self, clear_specs: bool = False) -> None:
         with self._lock:
             self.tcp_connected = False
@@ -253,7 +248,6 @@ class CTraderOpenAPIExecutor:
             while time.time() < deadline:
                 with self._lock:
                     if self.app_authed:
-
                         already_app = True
                         break
                     err = self._auth_stage_error or self.last_error
@@ -317,7 +311,6 @@ class CTraderOpenAPIExecutor:
                     and self.deposit_asset_id is not None
                 )
                 err = self._auth_stage_error or self.last_error
-
             if done:
                 return True
             if err:
@@ -381,7 +374,6 @@ class CTraderOpenAPIExecutor:
                         "ok": True,
                         "stage": "account_id",
                         "error": None,
-
                         "wipe_token": False,
                         "resolved_ctid": self.account_id,
                         "id_note": pf.reason if pf else "matched_ctid",
@@ -444,7 +436,6 @@ class CTraderOpenAPIExecutor:
             for s in self._light_symbols:
                 if self._norm(s.symbolName) == target:
                     return s
-
         aliases = [self._norm(a) for a in self.ALIASES[canonical]]
         scored = []
         for s in self._light_symbols:
@@ -508,8 +499,9 @@ class CTraderOpenAPIExecutor:
             reactor.callFromThread(self._request_bootstrap_metadata)
         else:
             self._request_bootstrap_metadata()
-
     def _recompute_equity_locked(self) -> None:
+        if self.balance <= 0:
+            return
         usd_to_acct = self._usd_to_account_rate() or 1.0
         floating_acct = 0.0
         for p in self.open_positions:
@@ -569,7 +561,6 @@ class CTraderOpenAPIExecutor:
 
             self._specs_requested = True
             self._id_to_canonical = pending_map
-
         sym_req = ProtoOASymbolByIdReq()
         sym_req.ctidTraderAccountId = self.account_id
         sym_req.symbolId.extend(ids_to_fetch)
@@ -625,7 +616,6 @@ class CTraderOpenAPIExecutor:
                 self.last_preflight = pf
                 self._auth_stage_error = detail
                 self.last_error = detail
-
         elif isinstance(payload, ProtoOARefreshTokenRes):
             with self._lock:
                 self._refresh_result = {
@@ -683,7 +673,6 @@ class CTraderOpenAPIExecutor:
             req.ctidTraderAccountId = self.account_id
             req.accessToken = self.access_token
             self._send_now(req)
-
         elif isinstance(payload, ProtoOAAccountAuthRes):
             with self._lock:
                 self.account_authed = True
@@ -744,7 +733,6 @@ class CTraderOpenAPIExecutor:
                     )
                 if self.specs:
                     self.authenticated = True
-
         elif isinstance(payload, ProtoOASpotEvent):
             self._handle_spot(payload)
         else:
@@ -793,7 +781,6 @@ class CTraderOpenAPIExecutor:
             return datetime.fromtimestamp(int(ts_ms) / 1000.0, tz=timezone.utc).isoformat()
         except Exception:
             return None
-
     def _handle_trade_and_bars(self, payload, msg_id: str) -> None:
         if isinstance(payload, ProtoOAReconcileRes):
             positions = []
@@ -863,13 +850,11 @@ class CTraderOpenAPIExecutor:
                 if self._deals_evt is not None:
                     self._deals_evt.set()
         elif isinstance(payload, ProtoOAOrderErrorEvent):
-            err = f"{getattr(payload, 'errorCode', '')}: {getattr(payload, 'description', 'Order error')}"
-            self._resolve_pending_order(msg_id, {"ok": False, "error": err})
+            self._resolve_pending_order(msg_id, {"ok": False, "error": f"{getattr(payload, 'errorCode', '')}: {getattr(payload, 'description', 'Order error')}"})
         elif isinstance(payload, ProtoOAGetTrendbarsRes):
             key = f"{payload.symbolId}_{payload.period}"
             rows = [{"time": pd.to_datetime(b.utcTimestampInMinutes * 60, unit="s", utc=True), "open": (b.low + b.deltaOpen) / 100000.0, "high": (b.low + b.deltaHigh) / 100000.0, "low": b.low / 100000.0, "close": (b.low + b.deltaClose) / 100000.0} for b in payload.trendbar]
-            df = pd.DataFrame(rows).set_index("time").sort_index() if rows else pd.DataFrame(rows)
-            self._bar_results[key] = df
+            self._bar_results[key] = pd.DataFrame(rows).set_index("time").sort_index() if rows else pd.DataFrame(rows)
             if key in self._bar_events:
                 self._bar_events[key].set()
 
@@ -926,10 +911,7 @@ class CTraderOpenAPIExecutor:
 
     def place_market_order(self, symbol: str, direction: str, stop_loss: float, take_profit: float, risk_pct: float = 1.0, entry_price: Optional[float] = None, invalidation_price: Optional[float] = None, max_entry_deviation: Optional[float] = None) -> dict:
         with self._lock:
-            spec = self.specs.get(symbol)
-            bid = self._latest_bid.get(symbol)
-            ask = self._latest_ask.get(symbol)
-            q_ts = self._latest_quote_ts.get(symbol, 0.0)
+            spec, bid, ask, q_ts = self.specs.get(symbol), self._latest_bid.get(symbol), self._latest_ask.get(symbol), self._latest_quote_ts.get(symbol, 0.0)
             self._recompute_equity_locked()
             equity = self.equity
             if not spec:
@@ -943,38 +925,29 @@ class CTraderOpenAPIExecutor:
                 return {"ok": False, "error": "SL/TP wrong side of live ASK"}
             if direction == "SELL" and not (take_profit < ref < stop_loss):
                 return {"ok": False, "error": "SL/TP wrong side of live BID"}
-            if invalidation_price is not None:
-                inv = float(invalidation_price)
-                if (direction == "BUY" and ref <= inv) or (direction == "SELL" and ref >= inv):
-                    return {"ok": False, "error": "Setup invalidation breached"}
-            if entry_price is not None and max_entry_deviation is not None:
-                if abs(ref - float(entry_price)) > float(max_entry_deviation):
+            if invalidation_price is not None and ((direction == "BUY" and ref <= float(invalidation_price)) or (direction == "SELL" and ref >= float(invalidation_price))):
+                return {"ok": False, "error": "Setup invalidation breached"}
+            if entry_price is not None:
+                dev_limit = float(max_entry_deviation) if max_entry_deviation is not None else abs(float(entry_price) - float(stop_loss)) * 0.35
+                if abs(ref - float(entry_price)) > dev_limit:
                     return {"ok": False, "error": "Live price outside permitted entry zone"}
-            stop_dist = abs(ref - stop_loss)
-            tp_dist = abs(take_profit - ref)
-            if stop_dist <= 0 or tp_dist <= 0:
-                return {"ok": False, "error": "Invalid SL/TP distance"}
+            stop_dist, tp_dist = abs(ref - stop_loss), abs(take_profit - ref)
+            if stop_dist <= 0 or tp_dist <= 0 or (tp_dist / stop_dist) < 2.0:
+                return {"ok": False, "error": "Invalid live SL/TP distance or RR < 2.0"}
             if (ask - bid) > stop_dist * self.max_spread_to_stop:
                 return {"ok": False, "error": "Spread too wide"}
             usd_to_acct = self._usd_to_account_rate()
             if not usd_to_acct or equity <= 0:
                 return {"ok": False, "error": "Missing USD conversion quote or equity"}
-            units = (equity * (risk_pct / 100.0)) / (stop_dist * usd_to_acct)
-            vol_cents = self._floor_volume(spec, int(units * 100))
+            vol_cents = self._floor_volume(spec, int(((equity * (risk_pct / 100.0)) / (stop_dist * usd_to_acct)) * 100))
             if vol_cents is None:
                 return {"ok": False, "error": "Size below broker minVolume"}
-        msg_id = uuid.uuid4().hex
-        evt = threading.Event()
+        msg_id, evt = uuid.uuid4().hex, threading.Event()
         self._pending_orders[msg_id] = evt
         req = ProtoOANewOrderReq()
-        req.ctidTraderAccountId = self.account_id
-        req.symbolId = spec.symbol_id
-        req.orderType = ProtoOAOrderType.MARKET
+        req.ctidTraderAccountId, req.symbolId, req.orderType = self.account_id, spec.symbol_id, ProtoOAOrderType.MARKET
         req.tradeSide = ProtoOATradeSide.BUY if direction == "BUY" else ProtoOATradeSide.SELL
-        req.volume = vol_cents
-        req.relativeStopLoss = int(round(stop_dist * 100000))
-        req.relativeTakeProfit = int(round(tp_dist * 100000))
-        req.comment = "AFIS_v1_ALMS"
+        req.volume, req.relativeStopLoss, req.relativeTakeProfit, req.comment = vol_cents, int(round(stop_dist * 100000)), int(round(tp_dist * 100000)), "AFIS_v1_ALMS"
         self._safe_send(req, client_msg_id=msg_id)
         done = evt.wait(timeout=10.0)
         self._pending_orders.pop(msg_id, None)
