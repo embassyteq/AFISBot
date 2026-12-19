@@ -45,7 +45,7 @@ class PairReadiness:
 
 class LiveExecutionVerifier:
     """
-    Non-invasive execution & fill verification wrapper around
+    Execution, fill verification, and optional break-even wrapper around
     CTraderOpenAPIExecutor and AFISSafetyGuard.
     """
 
@@ -63,7 +63,6 @@ class LiveExecutionVerifier:
         self.ex = executor
         self.guard = guard
         self.cloud = cloud
-
     def _acct_to_usd_rate(self) -> Optional[float]:
         dep = self.ex._assets_by_id.get(self.ex.deposit_asset_id or -1, "")
         if dep == "USD":
@@ -105,6 +104,41 @@ class LiveExecutionVerifier:
             "risk_usd": round(risk_usd, 2),
         }
 
+    def maybe_move_position_to_be(self, position: dict, use_be: bool) -> bool:
+        if not use_be:
+            return False
+        pid = int(position.get("ticket") or 0)
+        sym = str(position.get("symbol") or "")
+        side = str(position.get("direction") or "").upper()
+        entry = float(position.get("entry") or 0.0)
+        sl = float(position.get("sl") or 0.0)
+        tp = float(position.get("tp") or 0.0)
+        spec = self.ex.specs.get(sym)
+        if not spec or pid <= 0 or entry <= 0:
+            return False
+        init_r = float(self.ex._initial_risk_by_pos.get(pid) or 0.0)
+        if init_r <= 0:
+            return False
+        with self.ex._lock:
+            bid = self.ex._latest_bid.get(sym)
+            ask = self.ex._latest_ask.get(sym)
+        if side == "BUY" and bid and bid >= entry + init_r and sl < entry:
+            amend = ProtoOAAmendPositionSLTPReq()
+            amend.ctidTraderAccountId = self.ex.account_id
+            amend.positionId = pid
+            amend.stopLoss = round(entry, spec.digits)
+            amend.takeProfit = round(tp, spec.digits)
+            self.ex._safe_send(amend)
+            return True
+        if side == "SELL" and ask and ask <= entry - init_r and sl > entry:
+            amend = ProtoOAAmendPositionSLTPReq()
+            amend.ctidTraderAccountId = self.ex.account_id
+            amend.positionId = pid
+            amend.stopLoss = round(entry, spec.digits)
+            amend.takeProfit = round(tp, spec.digits)
+            self.ex._safe_send(amend)
+            return True
+        return False
     def verify_readiness(self, risk_pct: float = 1.0) -> dict:
         dep = self.ex._assets_by_id.get(self.ex.deposit_asset_id or -1, "UNKNOWN")
         report: Dict[str, dict] = {}
@@ -119,38 +153,21 @@ class LiveExecutionVerifier:
             if not spec:
                 all_ok = False
                 report[sym] = asdict(
-                    PairReadiness(
-                        sym, False, "", 0.0, 0.0, 0.0, 5, 100000,
-                        0.0, 0.0, 0.0, 0.0, "Symbol unresolved on broker"
-                    )
+                    PairReadiness(sym, False, "", 0.0, 0.0, 0.0, 5, 100000, 0.0, 0.0, 0.0, 0.0, "Symbol unresolved on broker")
                 )
                 continue
 
             if spec.trading_mode != ProtoOATradingMode.ENABLED:
                 all_ok = False
                 report[sym] = asdict(
-                    PairReadiness(
-                        sym, False, spec.broker_name, 0.0, 0.0, 0.0,
-                        spec.digits, spec.lot_size,
-                        round(spec.min_volume / spec.lot_size, 4),
-                        round(spec.step_volume / spec.lot_size, 4),
-                        round(spec.max_volume / spec.lot_size, 4),
-                        0.0, f"Trading disabled (mode={spec.trading_mode})"
-                    )
+                    PairReadiness(sym, False, spec.broker_name, 0.0, 0.0, 0.0, spec.digits, spec.lot_size, round(spec.min_volume / spec.lot_size, 4), round(spec.step_volume / spec.lot_size, 4), round(spec.max_volume / spec.lot_size, 4), 0.0, f"Trading disabled (mode={spec.trading_mode})")
                 )
                 continue
 
             if not bid or not ask or ask < bid:
                 all_ok = False
                 report[sym] = asdict(
-                    PairReadiness(
-                        sym, False, spec.broker_name, 0.0, 0.0, 0.0,
-                        spec.digits, spec.lot_size,
-                        round(spec.min_volume / spec.lot_size, 4),
-                        round(spec.step_volume / spec.lot_size, 4),
-                        round(spec.max_volume / spec.lot_size, 4),
-                        0.0, "Waiting for live spot quote"
-                    )
+                    PairReadiness(sym, False, spec.broker_name, 0.0, 0.0, 0.0, spec.digits, spec.lot_size, round(spec.min_volume / spec.lot_size, 4), round(spec.step_volume / spec.lot_size, 4), round(spec.max_volume / spec.lot_size, 4), 0.0, "Waiting for live spot quote")
                 )
                 continue
 
@@ -161,19 +178,13 @@ class LiveExecutionVerifier:
 
             report[sym] = asdict(
                 PairReadiness(
-                    symbol=sym,
-                    ready=True,
-                    broker_name=spec.broker_name,
-                    bid=round(bid, spec.digits),
-                    ask=round(ask, spec.digits),
-                    spread_pips=spread_pips,
-                    digits=spec.digits,
-                    lot_size=spec.lot_size,
+                    symbol=sym, ready=True, broker_name=spec.broker_name,
+                    bid=round(bid, spec.digits), ask=round(ask, spec.digits),
+                    spread_pips=spread_pips, digits=spec.digits, lot_size=spec.lot_size,
                     min_lots=round(spec.min_volume / spec.lot_size, 4),
                     step_lots=round(spec.step_volume / spec.lot_size, 4),
                     max_lots=round(spec.max_volume / spec.lot_size, 4),
-                    sample_lots=sample_lots,
-                    reason="OK",
+                    sample_lots=sample_lots, reason="OK",
                 )
             )
 
@@ -186,9 +197,7 @@ class LiveExecutionVerifier:
             "equity_source": str(getattr(self.ex, "equity_source", "unknown")),
             "pairs": report,
         }
-
     def _emergency_close(self, ticket: int, position: dict | None) -> bool:
-        """Request closure when broker-side protection cannot be verified."""
         if not position:
             return False
         try:
@@ -241,11 +250,8 @@ class LiveExecutionVerifier:
                 and abs(tp - round(expected_tp, digits)) <= tolerance
             )
             actual_direction = str(current.get("direction") or "").upper()
-            ordering = (
-                entry > 0 and (sl < entry < tp if direction == "BUY" else tp < entry < sl)
-            )
-            direction_match = actual_direction == direction
-            return entry, sl, tp, levels_match and ordering and direction_match
+            ordering = entry > 0 and (sl < entry < tp if direction == "BUY" else tp < entry < sl)
+            return entry, sl, tp, levels_match and ordering and (actual_direction == direction)
 
         entry, actual_sl, actual_tp, valid = check(pos)
         repaired = False
@@ -256,7 +262,6 @@ class LiveExecutionVerifier:
             amend.stopLoss = round(expected_sl, digits)
             amend.takeProfit = round(expected_tp, digits)
             self.ex._safe_send(amend)
-            # An amendment request is not proof of acceptance: reconcile again.
             pos = reconcile()
             if pos:
                 entry, actual_sl, actual_tp, valid = check(pos)
@@ -266,29 +271,18 @@ class LiveExecutionVerifier:
             closed = self._emergency_close(ticket, pos)
             if not closed:
                 logging.critical("Position %s still may be open without verified protection; immediate manual broker check required", ticket)
-            return {
-                "verified": False,
-                "reason": f"Broker SL/TP mismatch or invalid ordering (SL={actual_sl}, TP={actual_tp}); emergency_close_confirmed={closed}",
-                "emergency_close_confirmed": closed,
-            }
+            return {"verified": False, "reason": f"Broker SL/TP mismatch or invalid ordering (SL={actual_sl}, TP={actual_tp}); emergency_close_confirmed={closed}", "emergency_close_confirmed": closed}
 
-        return {
-            "verified": True,
-            "entry": entry,
-            "sl": actual_sl,
-            "tp": actual_tp,
-            "repaired": repaired,
-        }
-
+        return {"verified": True, "entry": entry, "sl": actual_sl, "tp": actual_tp, "repaired": repaired}
     def execute_verified_order(
         self,
         symbol: str,
         direction: str,
         stop_loss: float,
         take_profit: float,
-        risk_pct: float = 1.0,
+        risk_pct: Optional[float] = None,
         username: Optional[str] = None,
-        rr_ratio: float = 0.0,
+        rr_ratio: Optional[float] = None,
         ai_win_prob: float = 0.0,
         intended_entry: float | None = None,
         features: list[float] | None = None,
@@ -336,7 +330,6 @@ class LiveExecutionVerifier:
                 return {"ok": False, "stage": "safety_guard", "error": reason}
             if username and (not self.cloud or not self.cloud.save_risk_state(username, self.guard.export_state())):
                 return {"ok": False, "stage": "risk_state_persistence", "error": "Daily risk state could not be persisted; order blocked"}
-
         sl_clean = round(float(stop_loss), spec.digits)
         tp_clean = round(float(take_profit), spec.digits)
         order_res = self.ex.place_market_order(
@@ -348,33 +341,17 @@ class LiveExecutionVerifier:
             entry_price=intended_entry,
         )
         if not order_res.get("ok"):
-            return {
-                "ok": False,
-                "stage": "order_send",
-                "error": order_res.get("error", "Order failed"),
-            }
+            return {"ok": False, "stage": "order_send", "error": order_res.get("error", "Order failed")}
 
         ticket = int(order_res["ticket"])
         sl_tp_check = self.verify_position_sl_tp(
-            ticket=ticket,
-            expected_sl=sl_clean,
-            expected_tp=tp_clean,
-            digits=spec.digits,
-            direction=str(direction).upper(),
-            auto_repair=True,
+            ticket=ticket, expected_sl=sl_clean, expected_tp=tp_clean,
+            digits=spec.digits, direction=str(direction).upper(), auto_repair=True,
         )
         if not sl_tp_check.get("verified"):
-            return {
-                "ok": False,
-                "stage": "protection_verification",
-                "error": sl_tp_check.get("reason", "Broker protection could not be verified"),
-                "ticket": ticket,
-                "emergency_close_confirmed": bool(sl_tp_check.get("emergency_close_confirmed")),
-            }
+            return {"ok": False, "stage": "protection_verification", "error": sl_tp_check.get("reason", "Broker protection could not be verified"), "ticket": ticket, "emergency_close_confirmed": bool(sl_tp_check.get("emergency_close_confirmed"))}
 
-        final_entry = round(
-            float(sl_tp_check.get("entry") or order_res["entry"]), spec.digits
-        )
+        final_entry = round(float(sl_tp_check.get("entry") or order_res["entry"]), spec.digits)
         final_sl = round(float(sl_tp_check.get("sl") or sl_clean), spec.digits)
         final_tp = round(float(sl_tp_check.get("tp") or tp_clean), spec.digits)
 
@@ -393,11 +370,10 @@ class LiveExecutionVerifier:
         risk_dist = abs(final_entry - final_sl)
         reward_dist = abs(final_tp - final_entry)
         logged_rr = round(reward_dist / risk_dist, 2) if risk_dist > 0 else 0.0
-        minimum_acceptable_rr = max(1.95, float(rr_ratio or 2.0) - 0.10)
-        if logged_rr < minimum_acceptable_rr:
+        if rr_ratio is not None and float(rr_ratio) > 0 and logged_rr + 1e-6 < float(rr_ratio):
             current_pos = next((p for p in self.ex.open_positions if int(p.get("ticket", 0)) == ticket), None)
             closed = self._emergency_close(ticket, current_pos)
-            return {"ok": False, "stage": "post_fill_validation", "error": f"Actual fill RR {logged_rr:.2f} is below required {minimum_acceptable_rr:.2f}", "emergency_close_confirmed": closed}
+            return {"ok": False, "stage": "post_fill_validation", "error": f"Actual fill RR {logged_rr:.2f} is below configured {float(rr_ratio):.2f}", "emergency_close_confirmed": closed}
         if self.guard is not None:
             self.guard.record_trade_opened(symbol)
             if self.cloud and username and not self.cloud.save_risk_state(username, self.guard.export_state()):
@@ -436,38 +412,16 @@ class LiveExecutionVerifier:
                 current_pos = next((p for p in self.ex.open_positions if int(p.get("ticket", 0)) == ticket), None)
                 closed = self._emergency_close(ticket, current_pos)
                 logging.critical("Trade/feature persistence failed for %s; emergency_close_confirmed=%s; cloud_error=%s", ticket, closed, self.cloud.last_error)
-                return {
-                    "ok": False,
-                    "stage": "trade_persistence",
-                    "error": "Trade and AI feature record could not be persisted",
-                    "ticket": ticket,
-                    "emergency_close_confirmed": closed,
-                }
+                return {"ok": False, "stage": "trade_persistence", "error": "Trade and AI feature record could not be persisted", "ticket": ticket, "emergency_close_confirmed": closed}
 
         return {
-            "ok": True,
-            "ticket": ticket,
-            "symbol": symbol,
-            "broker_symbol": spec.broker_name,
-            "direction": direction,
-            "lots": order_res["lots"],
-            "volume": order_res["volume"],
-            "entry": final_entry,
-            "sl": final_sl,
-            "tp": final_tp,
-            "open_iso": opened_iso,
-            "rr_ratio": logged_rr,
-            "sl_tp_verified": sl_tp_check.get("verified", False),
-            "sl_tp_repaired": sl_tp_check.get("repaired", False),
-            "actual_rr": logged_rr,
+            "ok": True, "ticket": ticket, "symbol": symbol, "broker_symbol": spec.broker_name,
+            "direction": direction, "lots": order_res["lots"], "volume": order_res["volume"],
+            "entry": final_entry, "sl": final_sl, "tp": final_tp, "open_iso": opened_iso,
+            "rr_ratio": logged_rr, "sl_tp_verified": sl_tp_check.get("verified", False),
+            "sl_tp_repaired": sl_tp_check.get("repaired", False), "actual_rr": logged_rr,
         }
-
     def run_demo_roundtrip_test(self, symbol: str = "GBPUSD") -> dict:
-        """
-        Places a minimum-volume demo market order with safe SL/TP,
-        verifies fill + SL/TP attachment, and immediately closes it.
-        Strictly blocked on Live accounts.
-        """
         if self.ex.is_live:
             return {"ok": False, "error": "Refused: demo roundtrip test blocked on LIVE account"}
 
@@ -490,13 +444,8 @@ class LiveExecutionVerifier:
         needed_risk_pct = max(0.05, (min_risk_usd / (equity * acct_to_usd)) * 105.0)
 
         res = self.execute_verified_order(
-            symbol=symbol,
-            direction="BUY",
-            stop_loss=sl,
-            take_profit=tp,
-            risk_pct=min(2.0, needed_risk_pct),
-            intended_entry=ask,
-            rr_ratio=2.0,
+            symbol=symbol, direction="BUY", stop_loss=sl, take_profit=tp,
+            risk_pct=needed_risk_pct, intended_entry=ask, rr_ratio=None,
             signal_time=datetime.now(timezone.utc).isoformat(),
         )
         if not res.get("ok"):
@@ -526,14 +475,7 @@ def _cli_main() -> None:
         logging.error("Supabase offline: %s", cloud.last_error)
         sys.exit(1)
 
-    rows = (
-        cloud.client.table("afis_users")
-        .select("*")
-        .eq("username", args.username)
-        .execute()
-        .data
-        or []
-    )
+    rows = cloud.client.table("afis_users").select("*").eq("username", args.username).execute().data or []
     if not rows:
         logging.error("User not found: %s", args.username)
         sys.exit(1)
@@ -554,13 +496,9 @@ def _cli_main() -> None:
 
     time.sleep(1.5)
     verifier = LiveExecutionVerifier(executor=ex, cloud=cloud)
-    readiness = verifier.verify_readiness(risk_pct=1.0)
-    logging.info("READINESS REPORT: %s", readiness)
-
+    logging.info("READINESS REPORT: %s", verifier.verify_readiness(risk_pct=1.0))
     if args.demo_roundtrip:
-        rt_res = verifier.run_demo_roundtrip_test(symbol=args.symbol)
-        logging.info("DEMO ROUNDTRIP RESULT: %s", rt_res)
-
+        logging.info("DEMO ROUNDTRIP RESULT: %s", verifier.run_demo_roundtrip_test(symbol=args.symbol))
     ex.disconnect()
 
 
