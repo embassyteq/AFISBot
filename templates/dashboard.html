@@ -44,6 +44,7 @@
   }
 </style>
 {% endblock %}
+
 {% block content %}
 <div>
   <div class="metric-label">Overall Win Rate</div>
@@ -124,7 +125,7 @@
   {% endif %}
   <p class="muted" style="margin-bottom: 10px;">🛠 Configure / Edit Risk and Execution</p>
   <button type="button" class="btn-secondary" style="margin-bottom: 10px;" onclick="document.getElementById('riskModal').classList.add('open');">📝 Configure Settings</button>
-  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.trade_pair or 'All Pairs' }} | {{ cfg.risk_per_trade_pct }}% Risk | 1:{{ cfg.min_rr }} R:R | {{ cfg.max_daily_trades }} Daily | {{ cfg.max_open_trades }} Open | {{ cfg.daily_loss_limit_pct }}% Daily Loss</strong></p>
+  <p class="muted" style="font-size: 12px;">☑️ <strong id="liveRiskSummary">{{ cfg.trade_pair or 'All Pairs' }} | {{ cfg.risk_per_trade_pct if cfg.risk_per_trade_pct is not none else '-' }}% Risk | 1:{{ cfg.min_rr if cfg.min_rr is not none else '-' }} R:R | {{ cfg.max_daily_trades if cfg.max_daily_trades is not none else '-' }} Daily | {{ cfg.max_open_trades if cfg.max_open_trades is not none else '-' }} Open | {{ cfg.daily_loss_limit_pct if cfg.daily_loss_limit_pct is not none else '-' }}% Daily Loss | GBP SL {{ cfg.gbpusd_sl_min_pips if cfg.gbpusd_sl_min_pips is not none else '-' }}-{{ cfg.gbpusd_sl_max_pips if cfg.gbpusd_sl_max_pips is not none else '-' }}p | XAU SL ${{ cfg.xauusd_sl_min_usd if cfg.xauusd_sl_min_usd is not none else '-' }}-${{ cfg.xauusd_sl_max_usd if cfg.xauusd_sl_max_usd is not none else '-' }}</strong></p>
 </div>
 
 <hr class="divider" />
@@ -146,7 +147,6 @@
         {% if ctrader_status == "CONNECTED" %}🟢 CONNECTED{% elif ctrader_status == "REJECTED" %}🔴 REJECTED{% elif ctrader_status == "PENDING" %}🟡 VERIFYING...{% else %}⚪ NOT CONFIGURED{% endif %}
       </span>
     </div>
-
     {% if ctrader_status == "CONNECTED" %}
       <div class="row-between" style="margin-bottom: 4px;">
         <span class="muted">Live Balance</span>
@@ -216,21 +216,10 @@
       </div>
       <div class="table-scroll">
         <table class="bt-table">
-          <thead>
-            <tr><th>Date</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>Result</th><th>P&amp;L</th></tr>
-          </thead>
+          <thead><tr><th>Date</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>Result</th><th>P&amp;L</th></tr></thead>
           <tbody>
             {% for r in item.bt_rows %}
-            <tr>
-              <td>{{ r.entry_time }}</td>
-              <td>{{ r.direction }}</td>
-              <td>{{ r.entry }}</td>
-              <td>{{ r.sl }}</td>
-              <td>{{ r.tp }}</td>
-              <td>1:{{ r.rr }}</td>
-              <td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">{{ r.result }}</td>
-              <td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">${{ r.pnl }}</td>
-            </tr>
+            <tr><td>{{ r.entry_time }}</td><td>{{ r.direction }}</td><td>{{ r.entry }}</td><td>{{ r.sl }}</td><td>{{ r.tp }}</td><td>1:{{ r.rr }}</td><td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">{{ r.result }}</td><td class="{{ 'tag-win' if r.is_win else ('tag-loss' if r.is_loss else 'tag-be') }}">${{ r.pnl }}</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -260,36 +249,10 @@
     {% if trades %}
     <div class="table-scroll">
       <table class="bt-table">
-        <thead>
-          <tr>
-            <th>Date</th>
-            {% if user.is_owner %}<th>Account</th>{% endif %}
-            <th>Pair</th>
-            <th>Side</th>
-            <th>Entry</th>
-            <th>SL</th>
-            <th>TP</th>
-            <th>R:R</th>
-            <th>AI Shadow</th>
-            <th>Result</th>
-            <th>P&amp;L</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Date</th>{% if user.is_owner %}<th>Account</th>{% endif %}<th>Pair</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>R:R</th><th>AI Shadow</th><th>Result</th><th>P&amp;L</th></tr></thead>
         <tbody>
           {% for t in trades %}
-          <tr>
-            <td>{{ t.date_str }}</td>
-            {% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}
-            <td><strong>{{ t.symbol }}</strong></td>
-            <td>{{ t.direction }}</td>
-            <td>{{ t.entry_price }}</td>
-            <td>{{ t.stop_loss }}</td>
-            <td>{{ t.take_profit }}</td>
-            <td>{{ t.rr_display }}</td>
-            <td>{{ t.ai_str }}</td>
-            <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td>
-            <td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td>
-          </tr>
+          <tr><td>{{ t.date_str }}</td>{% if user.is_owner %}<td>{{ t.username }}</td>{% endif %}<td><strong>{{ t.symbol }}</strong></td><td>{{ t.direction }}</td><td>{{ t.entry_price }}</td><td>{{ t.stop_loss }}</td><td>{{ t.take_profit }}</td><td>{{ t.rr_display }}</td><td>{{ t.ai_str }}</td><td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.status }}</td><td class="{{ 'tag-win' if t.is_win else ('tag-loss' if t.is_loss else 'tag-be') }}">{{ t.pnl_fmt }}</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -316,16 +279,24 @@
         <option value="GBPUSD" {% if selected_pair == 'GBPUSD' %}selected{% endif %}>GBPUSD</option>
         <option value="XAUUSD" {% if selected_pair == 'XAUUSD' %}selected{% endif %}>XAUUSD</option>
       </select>
-      <label class="field-label">Risk Per Trade [%] [50% Max]</label>
-      <input type="number" step="0.1" name="risk_per_trade_pct" value="{{ cfg.risk_per_trade_pct }}" required />
-      <label class="field-label">Risk/Reward [1:5 Max]</label>
-      <input type="number" step="0.1" name="min_rr" value="{{ cfg.min_rr }}" required />
-      <label class="field-label">Max Trades / Day [5 Max]</label>
-      <input type="number" name="max_daily_trades" value="{{ cfg.max_daily_trades }}" required />
-      <label class="field-label">Max Open Trades [5 Max]</label>
-      <input type="number" name="max_open_trades" value="{{ cfg.max_open_trades }}" required />
-      <label class="field-label">Daily Loss Limit [%] [100% Max]</label>
-      <input type="number" step="0.5" name="daily_loss_limit_pct" value="{{ cfg.daily_loss_limit_pct }}" required />
+      <label class="field-label">Risk Per Trade [%]</label>
+      <input type="number" step="any" name="risk_per_trade_pct" value="{{ cfg.risk_per_trade_pct if cfg.risk_per_trade_pct is not none else '' }}" />
+      <label class="field-label">Risk/Reward [1:N]</label>
+      <input type="number" step="any" name="min_rr" value="{{ cfg.min_rr if cfg.min_rr is not none else '' }}" />
+      <label class="field-label">Max Trades / Day</label>
+      <input type="number" name="max_daily_trades" value="{{ cfg.max_daily_trades if cfg.max_daily_trades is not none else '' }}" />
+      <label class="field-label">Max Open Trades</label>
+      <input type="number" name="max_open_trades" value="{{ cfg.max_open_trades if cfg.max_open_trades is not none else '' }}" />
+      <label class="field-label">Daily Loss Limit [%]</label>
+      <input type="number" step="any" name="daily_loss_limit_pct" value="{{ cfg.daily_loss_limit_pct if cfg.daily_loss_limit_pct is not none else '' }}" />
+      <label class="field-label">GBPUSD SL Min [Pips]</label>
+      <input type="number" step="any" name="gbpusd_sl_min_pips" value="{{ cfg.gbpusd_sl_min_pips if cfg.gbpusd_sl_min_pips is not none else '' }}" />
+      <label class="field-label">GBPUSD SL Max [Pips]</label>
+      <input type="number" step="any" name="gbpusd_sl_max_pips" value="{{ cfg.gbpusd_sl_max_pips if cfg.gbpusd_sl_max_pips is not none else '' }}" />
+      <label class="field-label">XAUUSD SL Min [$]</label>
+      <input type="number" step="any" name="xauusd_sl_min_usd" value="{{ cfg.xauusd_sl_min_usd if cfg.xauusd_sl_min_usd is not none else '' }}" />
+      <label class="field-label">XAUUSD SL Max [$]</label>
+      <input type="number" step="any" name="xauusd_sl_max_usd" value="{{ cfg.xauusd_sl_max_usd if cfg.xauusd_sl_max_usd is not none else '' }}" />
       <button type="submit" class="btn-primary">💾 Save Settings</button>
     </form>
   </div>
@@ -368,3 +339,4 @@
 })();
 </script>
 {% endblock %}
+
