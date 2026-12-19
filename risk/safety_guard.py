@@ -1,11 +1,16 @@
-from datetime import datetime, timezone
-from typing import Dict, List, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Tuple
+
+
+def ny_trading_day_str(dt_utc: Optional[datetime] = None) -> str:
+    now = dt_utc or datetime.now(timezone.utc)
+    return (now - timedelta(hours=17)).strftime("%Y-%m-%d")
 
 
 class AFISSafetyGuard:
     """
-    Non-negotiable risk & trade frequency firewall for AFIS v1.0.
-    Strictly independent of signal/AI modules.
+    Persistent-ready risk & trade frequency firewall for AFIS v1.0.
+    Uses the same New York shifted trading day boundary as the strategy.
     """
 
     def __init__(
@@ -27,14 +32,40 @@ class AFISSafetyGuard:
         self.daily_loss_limit_pct = daily_loss_limit_pct
         self.fvg_cooldown_minutes = fvg_cooldown_minutes
 
-        self.current_day = None
+        self.current_day: Optional[str] = None
         self.day_start_equity: float = 0.0
         self.daily_trades_taken: int = 0
         self.daily_locked: bool = False
         self.recent_entries: Dict[str, datetime] = {}
 
+    def export_state(self) -> dict:
+        return {
+            "current_day": self.current_day,
+            "day_start_equity": float(self.day_start_equity),
+            "daily_trades_taken": int(self.daily_trades_taken),
+            "daily_locked": bool(self.daily_locked),
+            "recent_entries": {
+                k: v.isoformat() for k, v in self.recent_entries.items()
+            },
+        }
+
+    def restore_state(self, state: Optional[dict]) -> None:
+        if not isinstance(state, dict):
+            return
+        self.current_day = state.get("current_day")
+        self.day_start_equity = float(state.get("day_start_equity") or 0.0)
+        self.daily_trades_taken = int(state.get("daily_trades_taken") or 0)
+        self.daily_locked = bool(state.get("daily_locked", False))
+        restored: Dict[str, datetime] = {}
+        for k, v in (state.get("recent_entries") or {}).items():
+            try:
+                restored[str(k)] = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+            except Exception:
+                continue
+        self.recent_entries = restored
+
     def sync_day(self, current_equity: float) -> None:
-        today = datetime.now(timezone.utc).date()
+        today = ny_trading_day_str()
         if self.current_day != today:
             self.current_day = today
             self.day_start_equity = current_equity
