@@ -1,23 +1,20 @@
 from __future__ import annotations
 from dataclasses import dataclass
-import math
 from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
 NY_TZ = ZoneInfo("America/New_York")
-GBPUSD_MIN_SL = 0.00055  # 5.5 pips minimum structural SL floor
-GBPUSD_MAX_SL = 0.00110  # 11.0 pips tight structural SL ceiling
-GBPUSD_EQ_TOL = 0.00015  # 1.5 pips equal-high/equal-low tolerance
+GBPUSD_EQ_TOL = 0.00015
 
 @dataclass
 class GBPLiquidityLevel:
     price: float
-    side: str          # "BSL" or "SSL"
-    source: str        # "ASIA", "LONDON", "NEW_YORK", "PREV_DAY", "EQH", "EQL", "SWING"
+    side: str
+    source: str
     session: str
     trading_date: str
-    status: str        # "COMPLETED" or "DEVELOPING"
+    status: str
     weight: float
     level_id: str
 
@@ -66,7 +63,6 @@ def _active_ny_session(ts: pd.Timestamp) -> str:
     if 8 <= hr < 17:
         return "NEW_YORK"
     return "ROLLOVER"
-
 def _classify_market_bias(
     h4: pd.DataFrame, h1: pd.DataFrame
 ) -> tuple[str, str, str, float]:
@@ -113,11 +109,7 @@ def _classify_market_bias(
 
     rng_hi = float(h1_c["high"].tail(48).max())
     rng_lo = float(h1_c["low"].tail(48).min())
-    range_pos = (
-        (h1_close - rng_lo) / (rng_hi - rng_lo)
-        if rng_hi > rng_lo
-        else 0.5
-    )
+    range_pos = (h1_close - rng_lo) / (rng_hi - rng_lo) if rng_hi > rng_lo else 0.5
 
     if h1_bull and h4_state != "BEARISH":
         return "BULLISH", h4_state, h1_state, range_pos
@@ -128,7 +120,6 @@ def _classify_market_bias(
     if h4_bear and h1_state == "RANGING":
         return "BEARISH", h4_state, h1_state, range_pos
     return "RANGING", h4_state, h1_state, range_pos
-
 def _track_session_levels(m15_c: pd.DataFrame) -> list[GBPLiquidityLevel]:
     if len(m15_c) < 10 or not isinstance(m15_c.index, pd.DatetimeIndex):
         return []
@@ -174,16 +165,13 @@ def _track_session_levels(m15_c: pd.DataFrame) -> list[GBPLiquidityLevel]:
                 cur_same = (shifted_days == cur_trade_day) & (shifted_idx.hour >= s_start_hr)
                 if cur_same.any() and sess_name != "NEW_YORK":
                     continue
-
             levels.append(GBPLiquidityLevel(
                 float(m15_c["high"].values[s_mask].max()), "BSL", sess_name, sess_name, t_day, status, weight, f"{sess_name}_H_{t_day}"
             ))
             levels.append(GBPLiquidityLevel(
                 float(m15_c["low"].values[s_mask].min()), "SSL", sess_name, sess_name, t_day, status, weight, f"{sess_name}_L_{t_day}"
             ))
-
     return levels
-
 def _map_liquidity(
     h4: pd.DataFrame, h1: pd.DataFrame, m15: pd.DataFrame
 ) -> dict[str, object]:
@@ -249,23 +237,21 @@ def _map_liquidity(
         "BSL": sorted(set(round(x, 6) for x in raw_bsl)),
         "SSL": sorted(set(round(x, 6) for x in raw_ssl)),
     }
-
-def _has_opposing_room(
+def _nearest_opposing(
     direction: str, ref_price: float, atr_m15: float, liq: dict[str, object]
-) -> tuple[bool, float]:
-    min_room = max(0.0008, 1.40 * atr_m15)
+) -> tuple[float | None, float]:
+    min_room = max(0.00015, 0.70 * atr_m15)
     if direction == "BUY":
-        above = [p for p in liq["BSL"] if p > ref_price + 0.00015]
+        above = [p for p in liq["BSL"] if p > ref_price + min_room]
         if not above:
-            return False, 0.0
-        room = min(above) - ref_price
-        return room >= min_room, room
-
-    below = [p for p in liq["SSL"] if p < ref_price - 0.00015]
+            return None, 0.0
+        target = min(above)
+        return round(target, 5), round(target - ref_price, 5)
+    below = [p for p in liq["SSL"] if p < ref_price - min_room]
     if not below:
-        return False, 0.0
-    room = ref_price - max(below)
-    return room >= min_room, room
+        return None, 0.0
+    target = max(below)
+    return round(target, 5), round(ref_price - target, 5)
 
 def _detect_m15_trigger(
     m15: pd.DataFrame,
@@ -286,7 +272,6 @@ def _detect_m15_trigger(
     prior_hist = m15_c.iloc[:-8]
     last_close = float(recent["close"].iloc[-1])
     min_pen = max(0.00005, 0.08 * atr_m15)
-
     candidates: list[tuple[float, str, str, float, pd.Timestamp, pd.Timestamp, str, float]] = []
     completed_levels = [lv for lv in liq["LEVELS"] if lv.status == "COMPLETED"]
 
@@ -303,8 +288,8 @@ def _detect_m15_trigger(
             if reclaim_rows.empty:
                 continue
             trigger_ts = pd.Timestamp(reclaim_rows.index[0]) + pd.Timedelta(minutes=15)
-            has_room, _ = _has_opposing_room("BUY", last_close, atr_m15, liq)
-            if not has_room or (lv.price - sweep_ext) > 2.8 * atr_m15:
+            opp, _ = _nearest_opposing("BUY", last_close, atr_m15, liq)
+            if opp is None or (lv.price - sweep_ext) > 2.8 * atr_m15:
                 continue
             score = lv.weight + (0.35 if bias == "BULLISH" else 0.0) + min(0.5, (last_close - lv.price) / atr_m15)
             candidates.append((score, "BUY", f"GBP_{lv.source}_SWEEP_REVERSAL", sweep_ext, sweep_ts, trigger_ts, f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}", lv.price))
@@ -321,12 +306,11 @@ def _detect_m15_trigger(
             if reclaim_rows.empty:
                 continue
             trigger_ts = pd.Timestamp(reclaim_rows.index[0]) + pd.Timedelta(minutes=15)
-            has_room, _ = _has_opposing_room("SELL", last_close, atr_m15, liq)
-            if not has_room or (sweep_ext - lv.price) > 2.8 * atr_m15:
+            opp, _ = _nearest_opposing("SELL", last_close, atr_m15, liq)
+            if opp is None or (sweep_ext - lv.price) > 2.8 * atr_m15:
                 continue
             score = lv.weight + (0.35 if bias == "BEARISH" else 0.0) + min(0.5, (lv.price - last_close) / atr_m15)
             candidates.append((score, "SELL", f"GBP_{lv.source}_SWEEP_REVERSAL", sweep_ext, sweep_ts, trigger_ts, f"{lv.level_id}_REV_{sweep_ts.strftime('%Y%m%d')}", lv.price))
-
     session_levels = [lv for lv in completed_levels if lv.source in ("ASIA", "LONDON", "NEW_YORK", "PREV_DAY")]
     for lv in session_levels:
         if lv.side == "BSL" and bias == "BULLISH":
@@ -335,8 +319,8 @@ def _detect_m15_trigger(
                 brk_ts = brk.index[0]
                 after_brk = recent.loc[brk_ts:].iloc[1:]
                 if not after_brk.empty and float(after_brk["low"].min()) <= lv.price + (0.20 * atr_m15) and last_close > lv.price:
-                    has_room, _ = _has_opposing_room("BUY", last_close, atr_m15, liq)
-                    if has_room:
+                    opp, _ = _nearest_opposing("BUY", last_close, atr_m15, liq)
+                    if opp is not None:
                         event_ts = pd.Timestamp(m15_c.index[-1])
                         trigger_ts = event_ts + pd.Timedelta(minutes=15)
                         candidates.append((lv.weight + 0.25, "BUY", f"GBP_{lv.source}_BREAKOUT_RETEST", float(after_brk["low"].min()), event_ts, trigger_ts, f"{lv.level_id}_BO_{event_ts.strftime('%Y%m%d')}", lv.price))
@@ -347,8 +331,8 @@ def _detect_m15_trigger(
                 brk_ts = brk.index[0]
                 after_brk = recent.loc[brk_ts:].iloc[1:]
                 if not after_brk.empty and float(after_brk["high"].max()) >= lv.price - (0.20 * atr_m15) and last_close < lv.price:
-                    has_room, _ = _has_opposing_room("SELL", last_close, atr_m15, liq)
-                    if has_room:
+                    opp, _ = _nearest_opposing("SELL", last_close, atr_m15, liq)
+                    if opp is not None:
                         event_ts = pd.Timestamp(m15_c.index[-1])
                         trigger_ts = event_ts + pd.Timedelta(minutes=15)
                         candidates.append((lv.weight + 0.25, "SELL", f"GBP_{lv.source}_BREAKOUT_RETEST", float(after_brk["high"].max()), event_ts, trigger_ts, f"{lv.level_id}_BO_{event_ts.strftime('%Y%m%d')}", lv.price))
@@ -375,28 +359,23 @@ def _detect_m15_trigger(
     event_stamp = best_ts.strftime("%Y%m%dT%H%M%S") if hasattr(best_ts, "strftime") else str(best_ts).replace(" ", "T")[:19]
     event_id = f"{best_dedup}_{event_stamp}"
     return best_dir, best_model, best_ext, best_ts, best_trigger_ts, event_id, best_lvl
-
-def _select_structural_sl(direction: str, entry: float, m15_sweep: float, m5_swing: float, atr_m5: float) -> tuple[float | None, float, str]:
+def _structural_sl(direction: str, entry: float, m15_sweep: float, m5_swing: float, atr_m5: float) -> tuple[float | None, float, str]:
     buf = round(max(0.00008, 0.15 * atr_m5), 5)
     if direction == "BUY":
-        cand_m5, cand_m15 = round(m5_swing - buf, 5), round(m15_sweep - buf, 5)
-        dist_m5, dist_m15 = round(entry - cand_m5, 5), round(entry - cand_m15, 5)
-        if 0.00035 <= dist_m5 <= GBPUSD_MAX_SL:
-            fd = max(GBPUSD_MIN_SL, dist_m5)
-            return round(entry - fd, 5), round(fd, 5), "M5_SWING"
-        if 0.00035 <= dist_m15 <= GBPUSD_MAX_SL:
-            fd = max(GBPUSD_MIN_SL, dist_m15)
-            return round(entry - fd, 5), round(fd, 5), "M15_SWEEP"
-        return None, dist_m5, "OUT_OF_RANGE"
-    cand_m5, cand_m15 = round(m5_swing + buf, 5), round(m15_sweep + buf, 5)
-    dist_m5, dist_m15 = round(cand_m5 - entry, 5), round(cand_m15 - entry, 5)
-    if 0.00035 <= dist_m5 <= GBPUSD_MAX_SL:
-        fd = max(GBPUSD_MIN_SL, dist_m5)
-        return round(entry + fd, 5), round(fd, 5), "M5_SWING"
-    if 0.00035 <= dist_m15 <= GBPUSD_MAX_SL:
-        fd = max(GBPUSD_MIN_SL, dist_m15)
-        return round(entry + fd, 5), round(fd, 5), "M15_SWEEP"
-    return None, dist_m5, "OUT_OF_RANGE"
+        sl_m5 = round(m5_swing - buf, 5)
+        if sl_m5 < entry:
+            return sl_m5, round(entry - sl_m5, 5), "M5_SWING"
+        sl_m15 = round(m15_sweep - buf, 5)
+        if sl_m15 < entry:
+            return sl_m15, round(entry - sl_m15, 5), "M15_SWEEP"
+        return None, 0.0, "INVALID"
+    sl_m5 = round(m5_swing + buf, 5)
+    if sl_m5 > entry:
+        return sl_m5, round(sl_m5 - entry, 5), "M5_SWING"
+    sl_m15 = round(m15_sweep + buf, 5)
+    if sl_m15 > entry:
+        return sl_m15, round(sl_m15 - entry, 5), "M15_SWEEP"
+    return None, 0.0, "INVALID"
 
 def _detect_m5_entry(m5: pd.DataFrame, direction: str, m15_sweep_extreme: float, trigger_ts: pd.Timestamp | None = None) -> dict | None:
     m5_c = _completed(m5).tail(60).copy()
@@ -414,7 +393,6 @@ def _detect_m5_entry(m5: pd.DataFrame, direction: str, m15_sweep_extreme: float,
             return None
         earliest_pos = max(4, int(after_trigger[0]))
 
-    # The current last completed M5 candle must itself be the retest/rejection.
     retest_pos = len(m5_c) - 1
     for idx in range(retest_pos - 3, max(earliest_pos, retest_pos - 7) - 1, -1):
         c1, c2, c3 = m5_c.iloc[idx], m5_c.iloc[idx + 1], m5_c.iloc[idx + 2]
@@ -437,17 +415,15 @@ def _detect_m5_entry(m5: pd.DataFrame, direction: str, m15_sweep_extreme: float,
             if fvg_hi - fvg_lo < 0.16 * atr_now:
                 continue
             local_lo = float(m5_c.iloc[max(0, idx - 3):idx + 2]["low"].min())
-            # Reject if the FVG or structural invalidation was breached before confirmation.
             if float(post_fvg["low"].min()) < local_lo or float(post_fvg["close"].min()) < fvg_lo:
                 continue
             retest = post_fvg.iloc[-1]
             if not (float(retest["low"]) <= fvg_hi and float(retest["low"]) >= local_lo and float(retest["close"]) > float(retest["open"]) and float(retest["close"]) >= fvg_lo):
                 continue
             mid = round((fvg_lo + fvg_hi) / 2.0, 5)
-            sl, sl_dist, anchor_src = _select_structural_sl("BUY", mid, m15_sweep_extreme, local_lo, atr_now)
-            if sl is not None:
+            sl, sl_dist, anchor_src = _structural_sl("BUY", mid, m15_sweep_extreme, local_lo, atr_now)
+            if sl is not None and sl_dist > 0:
                 return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.5f}-{fvg_hi:.5f}", "fvg_width_atr": round((fvg_hi - fvg_lo) / atr_now, 4), "displacement_atr": round(body / c2_atr, 4), "stop_anchor": anchor_src, "retest_time": str(retest.name)}
-
         elif direction == "SELL":
             if not (c2["close"] < c2["open"] and float(c2["close"]) < float(prior_window["low"].min()) and float(c3["high"]) < float(c1["low"])):
                 continue
@@ -461,60 +437,37 @@ def _detect_m5_entry(m5: pd.DataFrame, direction: str, m15_sweep_extreme: float,
             if not (float(retest["high"]) >= fvg_lo and float(retest["high"]) <= local_hi and float(retest["close"]) < float(retest["open"]) and float(retest["close"]) <= fvg_hi):
                 continue
             mid = round((fvg_lo + fvg_hi) / 2.0, 5)
-            sl, sl_dist, anchor_src = _select_structural_sl("SELL", mid, m15_sweep_extreme, local_hi, atr_now)
-            if sl is not None:
+            sl, sl_dist, anchor_src = _structural_sl("SELL", mid, m15_sweep_extreme, local_hi, atr_now)
+            if sl is not None and sl_dist > 0:
                 return {"entry": mid, "sl": sl, "sl_dist": sl_dist, "anchor_src": anchor_src, "fvg_zone": f"{fvg_lo:.5f}-{fvg_hi:.5f}", "fvg_width_atr": round((fvg_hi - fvg_lo) / atr_now, 4), "displacement_atr": round(body / c2_atr, 4), "stop_anchor": anchor_src, "retest_time": str(retest.name)}
     return None
 
-def _select_discrete_rr(direction: str, entry: float, risk_dist: float, min_rr: float, liq: dict[str, object]) -> tuple[float, float]:
-    # Existing setting is a maximum target-RR tier (2R through configured cap).
-    max_tier = max(2, min(int(math.floor(float(min_rr or 2.0) + 1e-9)), 5))
-    allowed_tiers = list(range(2, max_tier + 1))
+def _opposing_liquidity_target(direction: str, entry: float, liq: dict[str, object]) -> float:
     if direction == "BUY":
         opposing = [lvl for lvl in liq["BSL"] if lvl > entry + 0.0002]
-        nearest_liq = min(opposing) if opposing else None
-        if nearest_liq is None or nearest_liq <= entry + (2.0 * risk_dist):
-            return 0.0, 0.0
-        chosen = 0
-        for tier in allowed_tiers:
-            target = entry + tier * risk_dist
-            if target <= nearest_liq - 0.0002:
-                chosen = tier
-            else:
-                break
-        return (float(chosen), round(entry + chosen * risk_dist, 5)) if chosen else (0.0, 0.0)
-
+        return round(min(opposing) - 0.0002, 5) if opposing else 0.0
     opposing = [lvl for lvl in liq["SSL"] if lvl < entry - 0.0002]
-    nearest_liq = max(opposing) if opposing else None
-    if nearest_liq is None or nearest_liq >= entry - (2.0 * risk_dist):
-        return 0.0, 0.0
-    chosen = 0
-    for tier in allowed_tiers:
-        target = entry - tier * risk_dist
-        if target >= nearest_liq + 0.0002:
-            chosen = tier
-        else:
-            break
-    return (float(chosen), round(entry - chosen * risk_dist, 5)) if chosen else (0.0, 0.0)
+    return round(max(opposing) + 0.0002, 5) if opposing else 0.0
 
-def evaluate_gbpusd_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, min_rr: float = 2.0) -> dict:
+def evaluate_gbpusd_setup(m5: pd.DataFrame, m15: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame) -> dict:
     bias, h4_state, h1_state, range_pos = _classify_market_bias(h4, h1)
     liq = _map_liquidity(h4, h1, m15)
     direction, setup_model, sweep_lvl, sweep_ts, trigger_ts, dedup_tag, liq_lvl = _detect_m15_trigger(m15, bias, range_pos, liq)
     if not direction or not setup_model or sweep_lvl is None:
         return {"signal": None, "stage": f"H4 {h4_state} / H1 {h1_state} • Awaiting GBPUSD liquidity sweep/retest", "h4": h4_state, "h1": h1_state}
-    # The M5 entry detector starts only after the actual M15 reclaim/BOS confirmation close.
     m5_setup = _detect_m5_entry(m5, direction, sweep_lvl, trigger_ts=trigger_ts)
     if not m5_setup:
-        return {"signal": None, "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG & 5.5–11p SL", "h4": h4_state, "h1": h1_state}
+        return {"signal": None, "stage": f"{setup_model} ({direction}) • Awaiting post-sweep M5 FVG confirmation", "h4": h4_state, "h1": h1_state}
     entry, stop_loss, sl_distance, anchor_src = m5_setup["entry"], m5_setup["sl"], m5_setup["sl_dist"], m5_setup["anchor_src"]
-    rr_tier, take_profit = _select_discrete_rr(direction, entry, sl_distance, min_rr, liq)
-    if rr_tier < 2 or take_profit <= 0:
-        return {"signal": None, "stage": "Rejected: opposing liquidity does not provide a valid target at the configured RR tier", "h4": h4_state, "h1": h1_state}
+    take_profit = _opposing_liquidity_target(direction, entry, liq)
+    if (direction == "BUY" and take_profit <= entry) or (direction == "SELL" and (take_profit <= 0 or take_profit >= entry)):
+        return {"signal": None, "stage": "Awaiting opposing liquidity pool for GBPUSD target", "h4": h4_state, "h1": h1_state}
+    reward_dist = round(abs(take_profit - entry), 5)
+    raw_rr = round(reward_dist / sl_distance, 4) if sl_distance > 0 else 0.0
     m15_closed = _completed(m15)
     last_closed_ts = str(m15_closed.index[-1]) if not m15_closed.empty else ""
     sess_now = _active_ny_session(m15_closed.index[-1]) if not m15_closed.empty else "UNKNOWN"
     return {
-        "signal": {"symbol": "GBPUSD", "strategy_module": "core.gbp_usd", "direction": direction, "entry": entry, "invalidation_price": round(sweep_lvl, 5), "sl": stop_loss, "tp": take_profit, "risk_dist": sl_distance, "reward_dist": round(abs(take_profit - entry), 5), "rr": rr_tier, "setup_model": setup_model, "session": sess_now, "liquidity_level": round(liq_lvl, 5), "sweep_time": str(sweep_ts), "trigger_time": str(trigger_ts), "setup_event_id": str(dedup_tag), "sweep_extreme": float(sweep_lvl), "last_closed_candle_time": last_closed_ts, "retest_time": str(m5_setup.get("retest_time", "")), "fvg_evidence": m5_setup.get("fvg_zone", ""), "fvg_width_atr": float(m5_setup.get("fvg_width_atr", 0.0)), "displacement_atr": float(m5_setup.get("displacement_atr", 0.0)), "stop_anchor": str(m5_setup.get("stop_anchor", anchor_src)), "h4_state": h4_state, "h1_state": h1_state, "rationale": f"{setup_model} at {liq_lvl:.5f} confirmed on M5 FVG ({anchor_src})"},
-        "stage": f"{setup_model} Ready ({anchor_src} {round(sl_distance * 10000.0, 1)}p SL | 1:{int(rr_tier)})", "h4": h4_state, "h1": h1_state,
+        "signal": {"symbol": "GBPUSD", "strategy_module": "core.gbp_usd", "direction": direction, "entry": entry, "invalidation_price": round(sweep_lvl, 5), "sl": stop_loss, "tp": take_profit, "opposing_liquidity": take_profit, "risk_dist": sl_distance, "reward_dist": reward_dist, "rr": raw_rr, "setup_model": setup_model, "session": sess_now, "liquidity_level": round(liq_lvl, 5), "sweep_time": str(sweep_ts), "trigger_time": str(trigger_ts), "setup_event_id": str(dedup_tag), "sweep_extreme": float(sweep_lvl), "last_closed_candle_time": last_closed_ts, "retest_time": str(m5_setup.get("retest_time", "")), "fvg_evidence": m5_setup.get("fvg_zone", ""), "fvg_width_atr": float(m5_setup.get("fvg_width_atr", 0.0)), "displacement_atr": float(m5_setup.get("displacement_atr", 0.0)), "stop_anchor": str(m5_setup.get("stop_anchor", anchor_src)), "h4_state": h4_state, "h1_state": h1_state, "rationale": f"{setup_model} at {liq_lvl:.5f} confirmed on M5 FVG ({anchor_src})"},
+        "stage": f"{setup_model} Ready ({anchor_src} {round(sl_distance * 10000.0, 1)}p SL | 1:{raw_rr:.2f})", "h4": h4_state, "h1": h1_state,
     }
