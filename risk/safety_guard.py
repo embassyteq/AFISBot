@@ -14,7 +14,7 @@ class AFISSafetyGuard:
         max_daily_trades: int | None = None,
         max_open_trades: int | None = None,
         daily_loss_limit_pct: float | None = None,
-        fvg_cooldown_minutes: int = 120,
+        fvg_cooldown_minutes: int | None = None,
         risk_policy: dict | None = None,
     ):
         policy = build_user_risk_policy(
@@ -25,6 +25,7 @@ class AFISSafetyGuard:
                 "max_daily_trades": max_daily_trades,
                 "max_open_trades": max_open_trades,
                 "daily_loss_limit_pct": daily_loss_limit_pct,
+                "fvg_cooldown_minutes": fvg_cooldown_minutes,
             }
         )
         self.policy = policy
@@ -32,7 +33,7 @@ class AFISSafetyGuard:
         self.max_daily_trades = policy.get("max_daily_trades")
         self.max_open_trades = policy.get("max_open_trades")
         self.daily_loss_limit_pct = policy.get("daily_loss_limit_pct")
-        self.fvg_cooldown_minutes = fvg_cooldown_minutes
+        self.fvg_cooldown_minutes = policy.get("fvg_cooldown_minutes")
 
         self.current_day = None
         self.day_start_equity: float = 0.0
@@ -132,11 +133,13 @@ class AFISSafetyGuard:
         if spread_points > max_allowed_spread:
             return False, f"Spread too wide on {symbol} ({spread_points} > {max_allowed_spread} pts)"
 
-        last_time = self.recent_entries.get(symbol)
-        if last_time:
-            elapsed_mins = (datetime.now(timezone.utc) - last_time).total_seconds() / 60.0
-            if elapsed_mins < self.fvg_cooldown_minutes:
-                return False, f"FVG cooldown active on {symbol} ({int(self.fvg_cooldown_minutes - elapsed_mins)}m left)"
+        if self.fvg_cooldown_minutes is not None and int(self.fvg_cooldown_minutes) > 0:
+            last_time = self.recent_entries.get(symbol)
+            if last_time:
+                elapsed_mins = (datetime.now(timezone.utc) - last_time).total_seconds() / 60.0
+                if elapsed_mins < int(self.fvg_cooldown_minutes):
+                    rem = int(int(self.fvg_cooldown_minutes) - elapsed_mins)
+                    return False, f"FVG cooldown active on {symbol} ({rem}m left)"
 
         return True, "APPROVED"
 
