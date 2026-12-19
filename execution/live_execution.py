@@ -25,7 +25,6 @@ logging.basicConfig(
     force=True,
 )
 
-
 @dataclass
 class PairReadiness:
     symbol: str
@@ -41,7 +40,6 @@ class PairReadiness:
     max_lots: float
     sample_lots: float
     reason: str = "OK"
-
 
 class LiveExecutionVerifier:
     """
@@ -63,7 +61,6 @@ class LiveExecutionVerifier:
         self.ex = executor
         self.guard = guard
         self.cloud = cloud
-
     def _acct_to_usd_rate(self) -> Optional[float]:
         dep = self.ex._assets_by_id.get(self.ex.deposit_asset_id or -1, "")
         if dep == "USD":
@@ -125,7 +122,6 @@ class LiveExecutionVerifier:
                     )
                 )
                 continue
-
             if spec.trading_mode != ProtoOATradingMode.ENABLED:
                 all_ok = False
                 report[sym] = asdict(
@@ -186,7 +182,6 @@ class LiveExecutionVerifier:
             "equity": round(float(self.ex.equity), 2),
             "pairs": report,
         }
-
     def _emergency_close(self, ticket: int, volume: int) -> None:
         logging.critical("EMERGENCY CLOSE triggered for unprotected ticket=%s", ticket)
         close_req = ProtoOAClosePositionReq()
@@ -249,7 +244,6 @@ class LiveExecutionVerifier:
         amend.takeProfit = round(expected_tp, digits)
         self.ex._safe_send(amend)
         time.sleep(1.0)
-
         self.ex.refresh_account_and_positions()
         time.sleep(1.0)
         pos2 = next(
@@ -303,7 +297,6 @@ class LiveExecutionVerifier:
             )
             if not ok_guard:
                 return {"ok": False, "stage": "safety_guard", "error": reason}
-
         sl_clean = round(float(stop_loss), spec.digits)
         tp_clean = round(float(take_profit), spec.digits)
         order_res = self.ex.place_market_order(
