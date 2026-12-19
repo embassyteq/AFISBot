@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from routes.shared import cloud, get_current_user
 from routes.dash_render import dash_redirect, dashboard_page
+from routes.risk_set import load_user_risk_policy
 from utils.time_zone import get_user_timezone
 from core.alms_engine import evaluate_alms_setup, run_mobile_backtest
 from ai.setup_classifier import AFISShadowClassifier
@@ -48,14 +49,9 @@ def _load_cached_ohlcv(sym: str, tick: str):
     h4 = h1.resample("4h").agg(agg).dropna()
     _FEED_CACHE[sym] = (now_ts, m5, m15, h1, h4)
     return m5, m15, h1, h4
-
 def _scan_single_pair_sync(
     sym: str,
-    scan_risk: float,
-    scan_rr: float,
-    scan_daily_cap: int,
-    scan_open_cap: int,
-    scan_daily_loss: float,
+    policy: dict,
     ai_shadow: AFISShadowClassifier,
     user_zi,
 ) -> tuple[dict, dict | None]:
@@ -71,8 +67,8 @@ def _scan_single_pair_sync(
             None,
         )
 
-    ev = evaluate_alms_setup(m5, m15, h1, h4, scan_rr, symbol=sym)
-    rr_in = ev["signal"]["rr"] if ev["signal"] else scan_rr
+    ev = evaluate_alms_setup(m5, m15, h1, h4, symbol=sym, risk_policy=policy)
+    rr_in = float(ev["signal"]["rr"]) if ev.get("signal") else float(policy.get("min_rr") or 0.0)
     ai_p = (
         ai_shadow.score_setup(
             m15, h1, h4, rr_in, symbol=sym,
@@ -82,13 +78,11 @@ def _scan_single_pair_sync(
         if ev.get("signal") else 0.0
     )
     t_df, bal = run_mobile_backtest(
-        m5, m15, h1, h4, scan_risk, scan_rr,
-        max_daily_trades=scan_daily_cap,
-        max_open_trades=scan_open_cap,
-        daily_loss_limit_pct=scan_daily_loss,
+        m5, m15, h1, h4,
         symbol=sym,
         ai_classifier=ai_shadow,
         cloud=cloud,
+        risk_policy=policy,
     )
     net = round(bal - 10000.0, 2)
     wr = round((len(t_df[t_df["pnl"] > 0]) / len(t_df) * 100.0), 1) if not t_df.empty else 0.0
@@ -111,13 +105,12 @@ def _scan_single_pair_sync(
                 "entry": f"{float(row.get('entry', 0)):.{digits}f}",
                 "sl": f"{float(row.get('sl', 0)):.{digits}f}",
                 "tp": f"{float(row.get('tp', 0)):.{digits}f}",
-                "rr": f"{float(row.get('rr', 2.0)):g}",
+                "rr": f"{float(row.get('rr', 0)):g}",
                 "result": str(row.get("result", "")),
                 "pnl": f"{pnl_val:+,.2f}",
                 "is_win": pnl_val > 0,
                 "is_loss": pnl_val < 0,
             })
-
     pair_card = {
         "sym": sym,
         "price": f"{m5['close'].iloc[-1]:.{digits}f}",
@@ -151,14 +144,7 @@ async def run_scanner(request: Request, symbol: str = Form("GBPUSD")):
     if not user:
         return RedirectResponse(url="/", status_code=303)
     sym_clean = "XAUUSD" if str(symbol).strip().upper() == "XAUUSD" else "GBPUSD"
-    cfg = cloud.get_user_settings(user["username"])
-    raw_rr = float(cfg.get("min_rr") or 0)
-    raw_risk = float(cfg.get("risk_per_trade_pct") or 0)
-    scan_rr = max(2.0, min(5.0, float(int(raw_rr)))) if raw_rr >= 2.0 else 2.0
-    scan_risk = raw_risk if raw_risk > 0 else 1.0
-    scan_daily_cap = int(cfg.get("max_daily_trades") or 5)
-    scan_open_cap = int(cfg.get("max_open_trades") or 5)
-    scan_daily_loss = float(cfg.get("daily_loss_limit_pct") or 100.0)
+    policy = load_user_risk_policy(cloud, user["username"])
 
     user_zi = get_user_timezone()
     ai_shadow = AFISShadowClassifier()
@@ -166,9 +152,10 @@ async def run_scanner(request: Request, symbol: str = Form("GBPUSD")):
 
     pair_card, qual = await asyncio.to_thread(
         _scan_single_pair_sync,
-        sym_clean, scan_risk, scan_rr,
-        scan_daily_cap, scan_open_cap, scan_daily_loss,
-        ai_shadow, user_zi,
+        sym_clean,
+        policy,
+        ai_shadow,
+        user_zi,
     )
     return await dashboard_page(
         request,
