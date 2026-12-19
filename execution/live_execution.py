@@ -105,6 +105,88 @@ class LiveExecutionVerifier:
             "risk_usd": round(risk_usd, 2),
         }
 
+    def verify_readiness(self, risk_pct: float = 1.0) -> dict:
+        dep = self.ex._assets_by_id.get(self.ex.deposit_asset_id or -1, "UNKNOWN")
+        report: Dict[str, dict] = {}
+        all_ok = True
+
+        for sym in ("GBPUSD", "XAUUSD"):
+            with self.ex._lock:
+                spec = self.ex.specs.get(sym)
+                bid = self.ex._latest_bid.get(sym)
+                ask = self.ex._latest_ask.get(sym)
+
+            if not spec:
+                all_ok = False
+                report[sym] = asdict(
+                    PairReadiness(
+                        sym, False, "", 0.0, 0.0, 0.0, 5, 100000,
+                        0.0, 0.0, 0.0, 0.0, "Symbol unresolved on broker"
+                    )
+                )
+                continue
+
+            if spec.trading_mode != ProtoOATradingMode.ENABLED:
+                all_ok = False
+                report[sym] = asdict(
+                    PairReadiness(
+                        sym, False, spec.broker_name, 0.0, 0.0, 0.0,
+                        spec.digits, spec.lot_size,
+                        round(spec.min_volume / spec.lot_size, 4),
+                        round(spec.step_volume / spec.lot_size, 4),
+                        round(spec.max_volume / spec.lot_size, 4),
+                        0.0, f"Trading disabled (mode={spec.trading_mode})"
+                    )
+                )
+                continue
+
+            if not bid or not ask or ask < bid:
+                all_ok = False
+                report[sym] = asdict(
+                    PairReadiness(
+                        sym, False, spec.broker_name, 0.0, 0.0, 0.0,
+                        spec.digits, spec.lot_size,
+                        round(spec.min_volume / spec.lot_size, 4),
+                        round(spec.step_volume / spec.lot_size, 4),
+                        round(spec.max_volume / spec.lot_size, 4),
+                        0.0, "Waiting for live spot quote"
+                    )
+                )
+                continue
+
+            spread_pips = round((ask - bid) * (10 ** spec.pip_position), 2)
+            sample_stop = 20.0 * (10 ** (-spec.pip_position))
+            lot_check = self.compute_verified_lots(sym, sample_stop, risk_pct)
+            lot_ok = bool(lot_check.get("ok"))
+            if not lot_ok:
+                all_ok = False
+            report[sym] = asdict(
+                PairReadiness(
+                    symbol=sym,
+                    ready=lot_ok,
+                    broker_name=spec.broker_name,
+                    bid=round(bid, spec.digits),
+                    ask=round(ask, spec.digits),
+                    spread_pips=spread_pips,
+                    digits=spec.digits,
+                    lot_size=spec.lot_size,
+                    min_lots=round(spec.min_volume / spec.lot_size, 4),
+                    step_lots=round(spec.step_volume / spec.lot_size, 4),
+                    max_lots=round(spec.max_volume / spec.lot_size, 4),
+                    sample_lots=lot_check["lots"] if lot_ok else 0.0,
+                    reason="OK" if lot_ok else str(lot_check.get("error", "Lot check failed")),
+                )
+            )
+
+        return {
+            "ok": all_ok,
+            "account_id": self.ex.account_id,
+            "is_live": self.ex.is_live,
+            "deposit_currency": dep,
+            "equity": round(float(self.ex.equity), 2),
+            "pairs": report,
+        }
+
     def _emergency_close(self, ticket: int, volume: int) -> None:
         logging.critical("EMERGENCY CLOSE triggered for unprotected ticket=%s", ticket)
         close_req = ProtoOAClosePositionReq()
@@ -225,33 +307,21 @@ class LiveExecutionVerifier:
         sl_clean = round(float(stop_loss), spec.digits)
         tp_clean = round(float(take_profit), spec.digits)
         order_res = self.ex.place_market_order(
-            symbol=symbol,
-            direction=direction,
-            stop_loss=sl_clean,
-            take_profit=tp_clean,
-            risk_pct=risk_pct,
-            entry_price=entry_price,
-            invalidation_price=invalidation_price,
-            max_entry_deviation=max_entry_deviation,
+            symbol=symbol, direction=direction, stop_loss=sl_clean,
+            take_profit=tp_clean, risk_pct=risk_pct, entry_price=entry_price,
+            invalidation_price=invalidation_price, max_entry_deviation=max_entry_deviation,
         )
         if not order_res.get("ok"):
             return {"ok": False, "stage": "order_send", "error": order_res.get("error", "Order failed")}
-
         ticket = int(order_res["ticket"])
         sl_tp_check = self.verify_position_sl_tp(
-            ticket=ticket,
-            direction=direction,
-            expected_sl=sl_clean,
-            expected_tp=tp_clean,
-            digits=spec.digits,
-            volume=int(order_res["volume"]),
-            auto_repair=True,
+            ticket=ticket, direction=direction, expected_sl=sl_clean,
+            expected_tp=tp_clean, digits=spec.digits, volume=int(order_res["volume"]), auto_repair=True,
         )
         if not sl_tp_check.get("verified"):
             return {"ok": False, "stage": "sl_tp_verify", "error": sl_tp_check.get("reason", "Unprotected position")}
         if self.guard is not None:
             self.guard.record_trade_opened(symbol)
-
         final_entry = round(float(sl_tp_check["entry"]), spec.digits)
         final_sl = round(float(sl_tp_check["sl"]), spec.digits)
         final_tp = round(float(sl_tp_check["tp"]), spec.digits)
@@ -261,21 +331,60 @@ class LiveExecutionVerifier:
         opened_iso = order_res.get("open_iso") or datetime.now(timezone.utc).isoformat()
         if self.cloud and username:
             self.cloud.log_trade({
-                "created_at": opened_iso,
-                "entry_time": opened_iso,
-                "username": username,
-                "ticket": ticket,
-                "symbol": symbol,
-                "direction": direction,
-                "lots": order_res["lots"],
-                "entry_price": final_entry,
-                "stop_loss": final_sl,
-                "take_profit": final_tp,
-                "rr_ratio": logged_rr,
-                "ai_win_prob": ai_win_prob,
-                "setup_model": setup_model,
-                "event_id": event_id,
-                "features": features,
-                "status": "OPEN",
+                "created_at": opened_iso, "entry_time": opened_iso, "username": username,
+                "ticket": ticket, "symbol": symbol, "direction": direction,
+                "lots": order_res["lots"], "entry_price": final_entry, "stop_loss": final_sl,
+                "take_profit": final_tp, "rr_ratio": logged_rr, "ai_win_prob": ai_win_prob,
+                "setup_model": setup_model, "event_id": event_id, "features": features, "status": "OPEN",
             })
         return {"ok": True, "ticket": ticket, "symbol": symbol, "broker_symbol": spec.broker_name, "direction": direction, "lots": order_res["lots"], "volume": order_res["volume"], "entry": final_entry, "sl": final_sl, "tp": final_tp, "open_iso": opened_iso, "rr_ratio": logged_rr, "sl_tp_verified": True, "sl_tp_repaired": sl_tp_check.get("repaired", False)}
+
+    def run_demo_roundtrip_test(self, symbol: str = "GBPUSD") -> dict:
+        if self.ex.is_live:
+            return {"ok": False, "error": "Refused: demo roundtrip test blocked on LIVE account"}
+        with self.ex._lock:
+            spec, bid, ask, equity = self.ex.specs.get(symbol), self.ex._latest_bid.get(symbol), self.ex._latest_ask.get(symbol), float(self.ex.equity)
+        if not spec or not bid or not ask or equity <= 0:
+            return {"ok": False, "error": f"{symbol} spec, quote, or equity unavailable"}
+        pip = 10 ** (-spec.pip_position)
+        stop_dist = 50 * pip
+        sl, tp = round(ask - stop_dist, spec.digits), round(ask + 100 * pip, spec.digits)
+        acct_to_usd = self._acct_to_usd_rate() or 1.0
+        needed_risk_pct = max(0.05, (((spec.min_volume / 100.0) * stop_dist) / (equity * acct_to_usd)) * 105.0)
+        res = self.execute_verified_order(symbol=symbol, direction="BUY", stop_loss=sl, take_profit=tp, risk_pct=needed_risk_pct)
+        if not res.get("ok"):
+            return res
+        close_req = ProtoOAClosePositionReq()
+        close_req.ctidTraderAccountId, close_req.positionId, close_req.volume = self.ex.account_id, int(res["ticket"]), int(res["volume"])
+        self.ex._safe_send(close_req)
+        time.sleep(1.5)
+        self.ex.refresh_account_and_positions()
+        res["closed_after_test"] = True
+        return res
+
+def _cli_main() -> None:
+    parser = argparse.ArgumentParser(description="AFISBot Live Execution Verifier")
+    parser.add_argument("--username", required=True, help="afis_users.username")
+    parser.add_argument("--demo-roundtrip", action="store_true", help="Run 0.01-lot demo open/verify/close")
+    parser.add_argument("--symbol", default="GBPUSD", choices=["GBPUSD", "XAUUSD"])
+    args = parser.parse_args()
+    cloud = AFISCloudSync()
+    if not cloud.is_connected():
+        sys.exit(1)
+    rows = cloud.client.table("afis_users").select("*").eq("username", args.username).execute().data or []
+    if not rows:
+        sys.exit(1)
+    u = rows[0]
+    ex = CTraderOpenAPIExecutor(client_id=u["ctrader_client_id"].strip(), client_secret=u["ctrader_client_secret"].strip(), access_token=u["ctrader_access_token"].strip(), account_id=int(str(u["ctrader_account_id"]).strip()), is_live=bool(u.get("ctrader_is_live", False)))
+    if not ex.validate_credentials(timeout=25.0).get("ok") or not ex.start():
+        ex.disconnect()
+        sys.exit(1)
+    time.sleep(1.5)
+    verifier = LiveExecutionVerifier(executor=ex, cloud=cloud)
+    logging.info("READINESS REPORT: %s", verifier.verify_readiness(risk_pct=1.0))
+    if args.demo_roundtrip:
+        logging.info("DEMO ROUNDTRIP RESULT: %s", verifier.run_demo_roundtrip_test(symbol=args.symbol))
+    ex.disconnect()
+
+if __name__ == "__main__":
+    _cli_main()
