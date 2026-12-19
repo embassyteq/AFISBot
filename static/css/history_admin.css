@@ -1,0 +1,84 @@
+:root {
+  --table-grid-line: rgba(90, 90, 90);
+}
+
+[data-theme="light"],
+html.light,
+body.light {
+  --table-grid-line: rgba(90, 90, 90);
+}
+
+.search-box {
+  width: 100%;
+  height: 45px;
+  padding: 0 15px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  outline: none;
+}
+
+.search-box:focus {
+  border-color: var(--accent);
+}
+
+.hist-head,
+.hist-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1.3fr) minmax(0, 0.75fr) 58px 58px 50px;
+  align-items: stretch;
+  gap: 0;
+  border-left: 1px solid var(--table-grid-line);
+  border-right: 1px solid var(--table-grid-line);
+  border-bottom: 1px solid var(--table-grid-line);
+}
+
+.hist-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  border-top: 1px solid var(--table-grid-line);
+}
+
+.hist-row {
+  font-size: 12px;
+}
+
+.hist-head > *,
+.hist-row > * {
+  display: flex;
+  align-items: center;
+  padding: 10px 4px;
+  min-width: 0;
+}
+
+.hist-head > :not(:last-child),
+.hist-row > :not(:last-child) {
+  border-right: 1px solid var(--table-grid-line);
+}
+
+.cell-trunc { display: block; line-height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell-mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.info-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  height: 30px;
+  padding: 0 8px;
+  margin: 8px 3px;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.info-banner { background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc; padding: 15px; border-radius: 10px; font-size: 14px; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); z-index: 300; align-items: center; justify-content: center; padding: 15px; }
+.modal-backdrop.open { display: flex; }
+.modal-box { background: var(--bg); border: 1px solid var(--border); border-radius: 15px; width: 100%; max-width: 400px; padding: 20px; }

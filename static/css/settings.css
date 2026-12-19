@@ -1,0 +1,116 @@
+.settings-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 5px 0 30px;
+}
+
+.settings-flash {
+  margin: 0;
+  padding: 10px 15px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px;
+  border-radius: 15px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.05);
+}
+
+.settings-card h3 {
+  margin: 0 0 5px;
+  font-size: 15px;
+}
+
+.settings-card label,
+.settings-pin-box label {
+  margin-top: 5px;
+  font-size: 15px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.settings-card input,
+.settings-card select,
+.settings-card textarea,
+.settings-pin-box input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 15px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.28);
+  color: inherit;
+  font-family: inherit;
+}
+
+.settings-card textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.settings-btn {
+  width: 100%;
+  margin-top: 10px;
+  padding: 15px;
+  border: 1px solid #960116;
+  border-radius: 10px;
+  background: #960116;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#settingsPinModal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  align-items: center;
+  justify-content: center;
+  padding: 15px;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+#settingsPinModal.open {
+  display: flex;
+}
+
+.settings-pin-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 340px;
+  padding: 15px;
+  border-radius: 15px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: #0f1117;
+  color: #f8fafc;
+}
+
+.settings-pin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings-pin-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
