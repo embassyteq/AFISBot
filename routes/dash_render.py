@@ -4,6 +4,7 @@ import pandas as pd
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from routes.risk_set import build_user_risk_policy
 from routes.shared import (
     templates,
     cloud,
@@ -66,7 +67,6 @@ def get_profile_and_status(user: dict) -> tuple[dict, bool, str, str]:
     if not rec.get("license_active", False):
         return rec, True, "Expired [0 days remaining]", ""
     return rec, False, "Active", ""
-
 def _extract_trade_date(row: dict, user_zi) -> str:
     candidate_keys = [
         "created_at", "opened_at", "closed_at", "trade_time",
@@ -128,7 +128,6 @@ def _compute_trade_rr_display(row: dict) -> str:
         except Exception:
             return f"1:{raw_rr}"
     return "-"
-
 def _format_journal_result(status_up: str, pnl_val: float | None) -> tuple[str, bool, bool]:
     if status_up == "OPEN":
         return "OPEN", False, False
@@ -149,13 +148,9 @@ def _build_execution_notice(cfg: dict, raw_status: str, status_msg: str) -> str:
         return f"Broker connection rejected — {status_msg or 'check cTrader credentials.'}"
     if raw_status == "PENDING":
         return "Verifying cTrader credentials with broker..."
-    if (
-        float(cfg.get("risk_per_trade_pct") or 0) <= 0
-        or int(cfg.get("max_daily_trades") or 0) <= 0
-        or int(cfg.get("max_open_trades") or 0) <= 0
-        or float(cfg.get("daily_loss_limit_pct") or 0) <= 0
-    ):
-        return "No trades placed: one or more Risk & Execution Settings are set to 0."
+    risk_pct = cfg.get("risk_per_trade_pct")
+    if risk_pct is None or float(risk_pct) <= 0:
+        return "No trades placed: Risk Per Trade [%] is not configured."
     if status_msg:
         return status_msg
     return "Connected and scanning GBPUSD & XAUUSD — waiting for all 4 ALMS steps to align."
@@ -184,7 +179,6 @@ async def dashboard_page(
     )
     user_zi = get_user_timezone()
     trades, open_trades = [], []
-
     if not df.empty:
         for row in df.to_dict(orient="records"):
             status_up = str(row.get("status") or "").upper()
@@ -225,7 +219,7 @@ async def dashboard_page(
     elif raw_status not in ("CONNECTED", "REJECTED"):
         raw_status = "PENDING"
 
-    cfg = cloud.get_user_settings(user["username"])
+    cfg = build_user_risk_policy(profile) if profile else cloud.get_user_settings(user["username"])
     raw_msg = profile.get("ctrader_status_msg") or ""
     status_msg = _filter_status_msg_by_pair(raw_msg, cfg.get("trade_pair") or "All Pairs")
     exec_notice = _build_execution_notice(cfg, raw_status, status_msg)
