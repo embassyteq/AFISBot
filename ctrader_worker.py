@@ -12,6 +12,7 @@ from execution.multi_user_runner import MultiUserCTraderRunner
 from execution.runner_registry import register_runner
 from execution.worker_sharding import WorkerShardCoordinator
 from data.cloud_sync import AFISCloudSync
+from routes.risk_set import build_user_risk_policy
 from utils.telegram_alert import (
     send_closed_trade_telegram,
     send_telegram_signal,
@@ -36,18 +37,12 @@ def _is_market_weekend(now_utc: datetime) -> bool:
         or now_utc.weekday() == 5
         or (now_utc.weekday() == 6 and now_utc.hour < 21)
     )
-
 def scan_public_market_signals(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
     ai_shadow: AFISShadowClassifier,
     sent_cache: dict,
 ) -> dict:
-    """
-    Evaluates GBPUSD & XAUUSD market setups, sends public Telegram scanner alerts
-    (as Account: AFISBot), and returns qualified setups so all worker shards
-    can execute them on active cTrader accounts without feed-mismatch misses.
-    """
     qualified_signals: dict = {}
     recipients = (
         shard.fetch_paginated_telegram_recipients(cloud)
@@ -85,36 +80,33 @@ def scan_public_market_signals(
             if any(len(df) < 50 for df in (m5, m15, h1, h4)):
                 continue
 
-            ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=5.0, symbol=sym)
+            ev = evaluate_alms_setup(
+                m5, m15, h1, h4, symbol=sym, risk_policy=build_user_risk_policy({})
+            )
             sig = ev.get("signal")
             if not sig:
                 continue
 
             ai_prob = float(
-                ai_shadow.score_setup(m15, h1, h4, sig["rr"], symbol=sym, direction=sig["direction"], setup_context=sig).get(
-                    "ai_win_prob", 0.0
-                )
+                ai_shadow.score_setup(
+                    m15, h1, h4, sig["rr"],
+                    symbol=sym, direction=sig["direction"], setup_context=sig,
+                ).get("ai_win_prob", 0.0)
             )
             qualified_signals[sym] = {
                 **sig,
                 "ai_prob": ai_prob,
                 "stage": ev.get("stage", ""),
             }
-
             if not shard.is_leader or not recipients:
                 continue
 
             for rec in recipients:
                 if not _pair_allowed(sym, rec.get("trade_pair")):
                     continue
-                max_user_rr = max(2.0, min(5.0, float(rec.get("min_rr") or 2.0)))
-                capped_rr = min(sig["rr"], max_user_rr)
-                risk_d = abs(sig["entry"] - sig["sl"])
-                capped_tp = (
-                    (sig["entry"] + capped_rr * risk_d)
-                    if sig["direction"] == "BUY"
-                    else (sig["entry"] - capped_rr * risk_d)
-                )
+                rec_min_rr = rec.get("min_rr")
+                if rec_min_rr is not None and float(sig["rr"]) + 1e-9 < float(rec_min_rr):
+                    continue
                 key = (
                     f"{rec['chat_id']}_{sym}_{sig['direction']}_"
                     f"{round(sig['entry'], 4)}"
@@ -127,8 +119,8 @@ def scan_public_market_signals(
                     direction=sig["direction"],
                     entry=sig["entry"],
                     sl=sig["sl"],
-                    tp=capped_tp,
-                    rr=capped_rr,
+                    tp=sig["tp"],
+                    rr=sig["rr"],
                     lots=0.0,
                     ai_prob=ai_prob,
                     username="AFISBot",
@@ -140,7 +132,6 @@ def scan_public_market_signals(
             logging.warning(f"Public scanner warning ({sym}): {e}")
 
     return qualified_signals
-
 def sync_closed_ctrader_trades(
     cloud: AFISCloudSync,
     shard: WorkerShardCoordinator,
@@ -174,9 +165,7 @@ def sync_closed_ctrader_trades(
                     status = "CLOSED"
                     upd = {"status": status}
 
-                cloud.client.table("afis_trades").update(upd).eq(
-                    "id", row["id"]
-                ).execute()
+                cloud.client.table("afis_trades").update(upd).eq("id", row["id"]).execute()
 
                 cid = chat_by_user.get(uname, "")
                 if cid:
@@ -191,7 +180,6 @@ def sync_closed_ctrader_trades(
                     )
     except Exception as e:
         logging.warning(f"Closed trade sync warning: {e}")
-
 def run_ctrader_cloud_loop():
     cloud = AFISCloudSync()
     ai_shadow = AFISShadowClassifier()
@@ -236,9 +224,7 @@ def run_ctrader_cloud_loop():
             for u in active_users:
                 uname = str(u.get("username") or "").strip()
                 is_own = bool(u.get("is_owner", False))
-                cid = str(
-                    u.get("telegram_chat_id") or (admin_chat if is_own else "")
-                ).strip()
+                cid = str(u.get("telegram_chat_id") or (admin_chat if is_own else "")).strip()
                 if uname and cid:
                     chat_by_user[uname] = cid
 
@@ -273,4 +259,3 @@ def run_ctrader_cloud_loop():
 
 if __name__ == "__main__":
     run_ctrader_cloud_loop()
-
