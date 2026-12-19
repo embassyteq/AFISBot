@@ -1,34 +1,37 @@
 from datetime import date, datetime, timezone
 from typing import Dict, List, Tuple
+from routes.risk_set import build_user_risk_policy
 
 
 class AFISSafetyGuard:
     """
-    Non-negotiable risk & trade frequency firewall for AFIS v1.0.
-    Strictly independent of signal/AI modules.
+    User-driven risk & trade frequency firewall backed by routes/risk_set.py.
     """
 
     def __init__(
         self,
-        risk_per_trade_pct: float = 0.0,
-        max_daily_trades: int = 0,
-        max_open_trades: int = 0,
-        daily_loss_limit_pct: float = 0.0,
+        risk_per_trade_pct: float | None = None,
+        max_daily_trades: int | None = None,
+        max_open_trades: int | None = None,
+        daily_loss_limit_pct: float | None = None,
         fvg_cooldown_minutes: int = 120,
+        risk_policy: dict | None = None,
     ):
-        if not 0.0 <= float(risk_per_trade_pct) <= 2.0:
-            raise ValueError("Risk per trade must be 0% - 2% (system hard ceiling)")
-        if not 0 <= int(max_daily_trades) <= 5:
-            raise ValueError("Max daily trades must be 0 - 5")
-        if not 0 <= int(max_open_trades) <= 5:
-            raise ValueError("Max open trades must be 0 - 5")
-        if not 0.0 <= float(daily_loss_limit_pct) <= 10.0:
-            raise ValueError("Daily loss limit must be 0% - 10% (system hard ceiling)")
-
-        self.risk_per_trade_pct = risk_per_trade_pct
-        self.max_daily_trades = max_daily_trades
-        self.max_open_trades = max_open_trades
-        self.daily_loss_limit_pct = daily_loss_limit_pct
+        policy = build_user_risk_policy(
+            risk_policy
+            if risk_policy is not None
+            else {
+                "risk_per_trade_pct": risk_per_trade_pct,
+                "max_daily_trades": max_daily_trades,
+                "max_open_trades": max_open_trades,
+                "daily_loss_limit_pct": daily_loss_limit_pct,
+            }
+        )
+        self.policy = policy
+        self.risk_per_trade_pct = policy.get("risk_per_trade_pct")
+        self.max_daily_trades = policy.get("max_daily_trades")
+        self.max_open_trades = policy.get("max_open_trades")
+        self.daily_loss_limit_pct = policy.get("daily_loss_limit_pct")
         self.fvg_cooldown_minutes = fvg_cooldown_minutes
 
         self.current_day = None
@@ -36,7 +39,6 @@ class AFISSafetyGuard:
         self.daily_trades_taken: int = 0
         self.daily_locked: bool = False
         self.recent_entries: Dict[str, datetime] = {}
-
     def export_state(self) -> dict:
         return {
             "trading_day": self.current_day.isoformat() if self.current_day else None,
@@ -70,13 +72,11 @@ class AFISSafetyGuard:
                     continue
             self.recent_entries = restored
         except (TypeError, ValueError):
-            # Invalid persisted state must not create a permissive guard.
             self.current_day = None
             self.day_start_equity = 0.0
             self.daily_trades_taken = 0
             self.daily_locked = True
             self.recent_entries = {}
-
     def sync_day(self, current_equity: float) -> None:
         today = datetime.now(timezone.utc).date()
         if self.current_day is None:
@@ -93,9 +93,11 @@ class AFISSafetyGuard:
         self.sync_day(current_equity)
         if self.day_start_equity <= 0:
             return False, "Invalid starting equity"
+        if self.daily_loss_limit_pct is None or float(self.daily_loss_limit_pct) <= 0:
+            return True, "OK"
 
         dd_pct = ((self.day_start_equity - current_equity) / self.day_start_equity) * 100.0
-        if dd_pct >= self.daily_loss_limit_pct:
+        if dd_pct >= float(self.daily_loss_limit_pct):
             self.daily_locked = True
             return False, f"DAILY LOSS LOCKOUT ({dd_pct:.2f}% >= {self.daily_loss_limit_pct}%)"
         return True, "OK"
@@ -111,22 +113,17 @@ class AFISSafetyGuard:
         if current_equity <= 0:
             return False, "Account equity estimate unavailable — fail-closed"
 
-        if (
-            self.risk_per_trade_pct <= 0
-            or self.max_daily_trades <= 0
-            or self.max_open_trades <= 0
-            or self.daily_loss_limit_pct <= 0
-        ):
-            return False, "Risk settings are set to 0 — configure Risk & Execution Settings first"
+        if self.risk_per_trade_pct is None or float(self.risk_per_trade_pct) <= 0:
+            return False, "Risk per trade is unset — configure Risk & Execution Settings first"
 
         ok_dd, msg = self.check_daily_drawdown(current_equity)
         if not ok_dd or self.daily_locked:
             return False, msg
 
-        if self.daily_trades_taken >= self.max_daily_trades:
+        if self.max_daily_trades is not None and self.daily_trades_taken >= int(self.max_daily_trades):
             return False, f"Max daily trades reached ({self.daily_trades_taken}/{self.max_daily_trades})"
 
-        if len(open_positions) >= self.max_open_trades:
+        if self.max_open_trades is not None and len(open_positions) >= int(self.max_open_trades):
             return False, f"Max open trades reached ({len(open_positions)}/{self.max_open_trades})"
 
         if any(p["symbol"] == symbol for p in open_positions):
