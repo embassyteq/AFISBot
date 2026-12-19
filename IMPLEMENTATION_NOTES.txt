@@ -1,0 +1,111 @@
+AFISBOT MODIFIED PROJECT — IMPLEMENTATION NOTES
+Date: 19 December 2026
+
+IMPORTANT
+This archive contains targeted source changes based on the code review. It is not a claim that every recommendation has been fully implemented or that the bot is ready for live capital. Run the supplied Supabase migration first, install dependencies, run tests, and validate all execution behavior on a demo account before enabling live trading.
+
+SOURCE CHANGES INCLUDED
+
+1. execution/ctrader_executor.py
+- Validates BUY and SELL stop/target price ordering against the current executable quote.
+- Rejects market execution when the live quote has moved too far from the intended strategy entry.
+- Rejects missing, malformed, future-dated or older-than-10-minute M5 retest signals.
+- Rejects invalid or excessive risk-per-trade settings at the executor boundary.
+- Returns raw broker bars; strategy modules now own the completed-candle trim.
+- Adds a marked-to-market equity estimate using the account balance plus quote-based floating PnL for the supported USD-quoted symbols.
+- Fails closed when open positions cannot be marked or account-currency conversion is unavailable.
+
+Equity limitation: cTrader account balance is not the same as broker-reported equity. The current integration estimates equity from open-position price movement and broker symbol lot size. The estimate excludes some fees/swap adjustments and must be reconciled against demo account values before live use. It is labelled in code as an estimate, not authoritative broker equity.
+
+2. execution/live_execution.py
+- Fixes the account-currency conversion attribute reference.
+- Verifies broker-reconciled SL and TP against expected prices and validates price ordering.
+- Reconciles again after an amendment instead of treating the amendment request itself as proof of success.
+- Requests emergency closure when protection cannot be verified.
+- Does not report a trade as successful when broker protection is not verified.
+- Passes the strategy's intended entry to the executor and persists the entry-time feature vector and setup model with the trade.
+- Recalculates actual RR from the broker-confirmed entry, SL and TP; rejects and attempts to close a trade when actual RR falls below the minimum acceptance threshold.
+
+3. risk/safety_guard.py
+- Adds serializable daily guard state and restore support.
+- Adds hard ceilings of 2% risk per trade and 10% daily loss limit.
+- Fails closed if account equity estimate is unavailable.
+
+4. data/cloud_sync.py and execution/multi_user_runner.py
+- Persist and restore daily risk state.
+- Keep entry timestamps immutable and record close time separately.
+- Store feature snapshots and setup model metadata with executed trades.
+- Do not execute a public scanner setup merely because the broker-specific strategy did not independently confirm it.
+
+5. core/gbp_usd.py and core/xau_usd.py
+- Require coherent higher-high/higher-low or lower-high/lower-low structure for directional bias.
+- Remove fabricated ATR fallbacks.
+- Require an actual opposing liquidity level for the opposing-room filter.
+- Use the actual sweep/retest/BOS trigger timestamp and a distinct setup event ID.
+- Make the latest completed M5 candle itself the FVG retest/rejection confirmation, with a maximum five-bar retest expiry; M5 entry search begins only after the confirming M15 candle has closed.
+- Respect the nearest opposing liquidity level when selecting an RR target and reject setups without a valid target tier.
+
+These are material strategy changes and will change signal frequency. A reduction in trade count is expected. They are not evidence of improved profitability until tested.
+
+6. core/alms_engine.py
+- Requires both a real sweep timestamp and unique setup event ID.
+- Rejects a candidate whose TP distance does not match its stated RR rather than silently rewriting the TP.
+
+7. ai/setup_classifier.py
+- Extracts features from the same completed-candle convention as the strategy modules.
+- Expands the feature vector to 17 dimensions, adding actual sweep depth, FVG width, displacement strength, reversal/continuation type, H4/H1 bias and structural stop-anchor context.
+- Retains break-even records in memory/history while keeping them out of the binary win/loss model fit.
+- Uses a standardized feature-space similarity check and raises the evidence threshold before a hard loss-pattern block.
+- Stops broad symbol/session/RR buckets and uncalibrated heuristic/model scores from independently hard-blocking trades.
+- Labels heuristic and uncalibrated model outputs as scores rather than validated probabilities.
+
+AI limitation: a full per-user training isolation design and statistically calibrated probability model are not included. Historical training data must be reviewed for account-mixing and privacy requirements before using pooled data. Older 10-feature snapshots are intentionally ignored by the new 17-feature trainer; the model needs at least 12 valid new-feature closed trades per symbol before fitting.
+
+8. ctrader_worker.py, execution/worker_sharding.py and web_app.py
+- Passes exact symbol and direction to public scanner AI scoring.
+- Uses a server-side Supabase RPC to return only the current shard's accounts.
+- Uses an atomic account lease RPC to reduce duplicate account execution during shard changes and failover.
+- Fails closed when worker coordination/RPC is unavailable.
+- Prevents the web process from launching a second trading worker by default. The dedicated Procfile worker remains the normal deployment path.
+
+DATABASE MIGRATION REQUIRED
+Run:
+supabase/migrations/20261219_afisbot_safety_and_worker_leases.sql
+
+The migration adds trade feature/time fields, persistent risk state, worker account leases, and the restricted RPC functions used by worker sharding. The runtime will not fetch accounts or persist risk state correctly until the migration has been applied and the Supabase service-role key is configured for the worker process.
+
+DEPLOYMENT REQUIREMENTS
+- Keep the dedicated Procfile worker process running.
+- Do not set RUN_CTRADER_WORKER_IN_WEB=1 when the dedicated worker process is enabled.
+- Set SUPABASE_SERVICE_ROLE_KEY for the worker (it is now preferred over SUPABASE_KEY) so it can call the restricted RPC functions and access risk-state storage.
+- Verify that the existing afis_users column names and data types match the migration's function definition. If the live schema differs, adjust the SQL function return types/column references before applying.
+- Back up the Supabase database before applying the migration.
+
+NOT YET FULLY IMPLEMENTED / MUST BE VERIFIED
+- A formal, comprehensive MSS/CHoCH event object and distinct reversal/continuation state machines.
+- A fully realistic tick-level backtest with historical bid/ask, latency, partial fills, variable slippage, commissions and swaps. The modified backtest now requires a later M5 price touch for a limit fill, treats stop hits on the fill candle conservatively, and marks remaining positions to the end-of-test close; its fixed 3%-of-risk cost assumption is still only a rough proxy.
+- Full portfolio-level multi-symbol backtesting under shared account limits.
+- Broker-native confirmation of all contract specifications and floating PnL calculations for every broker/account currency.
+- A fully calibrated, walk-forward-validated AI probability model and account-specific training isolation. History retrieval is now paginated up to 10,000 closed rows, model fit/scoring uses a model lock, and in-memory backup is bounded to the latest 10,000 records; pooled cross-user training remains the current design and requires an explicit data-governance decision.
+- Full worker lease renewal during unusually long-running account cycles and operational monitoring of lease contention. The safety guard intentionally permits only one open position per symbol even if the account-wide max-open setting is higher.
+- Complete integration testing against a live cTrader demo environment. The package environment used for this source pass did not have ctrader-open-api installed, so protocol-level runtime calls could not be exercised here.
+
+RELEASE CHECKLIST
+1. Apply and validate the Supabase migration on a backup/staging project.
+2. Install requirements.txt in a clean environment.
+3. Run python -m compileall .
+4. Run the unit tests supplied with the project, plus the acceptance tests in the review document.
+5. Test the SQL RPCs using a staging service-role account and verify each worker receives only its assigned accounts.
+6. Test account leases with two workers and confirm that only one can claim a username at a time.
+7. Test BUY and SELL price ordering, stale-entry rejection, failed SL/TP amendments and emergency close on a demo account.
+8. Compare estimated equity against the cTrader account view with open winning and losing positions, including account currencies other than USD.
+9. Run chronological backtests and out-of-sample validation on both instruments.
+10. Keep live trading disabled until all tests pass and a human reviews the actual broker behavior.
+
+ADDITIONAL OPERATIONAL DETAILS
+- Daily drawdown is recalculated each worker cycle using the estimated account equity. Reaching the daily loss limit locks out new entries; this implementation does not forcibly close all already-open positions.
+- The risk guard uses a UTC calendar-day boundary. Strategy session logic uses New York time; these are separate clocks and should be aligned deliberately if the product requires a New York trading-day reset.
+- The guard intentionally allows only one open position per symbol. With the current two supported symbols, this means no more than two symbol positions can be open even if max_open_trades is configured higher.
+- The historical backtest limit-entry simulation requires a touch in the next 15-minute interval. It does not maintain an unfilled pending order across multiple intervals. This is conservative but not a full broker order lifecycle simulation.
+- If the live trade row and entry feature snapshot cannot be persisted after broker protection is verified, the execution layer requests emergency closure rather than leaving an unlogged position active.
+- The modified source was syntax-compiled and the included unit tests passed. The cTrader Open API package was not installed in the review environment, so cTrader protocol calls, broker order amendments, emergency closes and the Supabase migration were not executed against a real service.
