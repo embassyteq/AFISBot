@@ -80,7 +80,7 @@
   <div class="info-banner" id="liveEngineBanner">
     <strong>Status:</strong> {{ "🟢 ENGINE ACTIVE [Cloud Synced]" if cfg.bot_running else "🔴 ENGINE STANDBY [Paused]" }}
   </div>
-  <p class="muted" id="liveDbStatus">☁️: {{ "Connected" if db_connected else "Offline" }}</p>
+  <p class="muted" id="liveDbStatus">☁️ {{ "Connected" if db_connected else "Offline" }}</p>
 </div>
 
 <hr class="divider" />
