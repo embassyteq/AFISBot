@@ -7,26 +7,16 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Tuple
 
 from data.cloud_sync import AFISCloudSync
+from routes.risk_set import build_user_risk_policy, normalize_trade_pair
 
 HEARTBEAT_TTL_SECONDS = 45
 PAGE_SIZE = 1000
 ALLOWED_TRADE_PAIRS = ("All Pairs", "GBPUSD", "XAUUSD")
 
 
-def _normalize_trade_pair(value: object) -> str:
-    cleaned = str(value or "All Pairs").strip().upper()
-    if cleaned == "ALL PAIRS":
-        return "All Pairs"
-    if cleaned in ("GBPUSD", "XAUUSD"):
-        return cleaned
-    return "All Pairs"
-
-
 class WorkerShardCoordinator:
     """
     Dynamic consistent-hash shard coordinator backed by Supabase.
-    Supports 1 to 500+ Railway worker replicas (10,000+ active users)
-    with automatic failover when replicas scale up or down.
     """
 
     def __init__(self, worker_id: str = ""):
@@ -62,23 +52,10 @@ class WorkerShardCoordinator:
                 }
             ).execute()
 
-            cloud.client.table("afis_workers").delete().lt(
-                "last_seen", cutoff
-            ).execute()
+            cloud.client.table("afis_workers").delete().lt("last_seen", cutoff).execute()
 
-            res = (
-                cloud.client.table("afis_workers")
-                .select("worker_id")
-                .gte("last_seen", cutoff)
-                .execute()
-            )
-            live_ids = sorted(
-                {
-                    str(r["worker_id"]).strip()
-                    for r in (res.data or [])
-                    if r.get("worker_id")
-                }
-            )
+            res = cloud.client.table("afis_workers").select("worker_id").gte("last_seen", cutoff).execute()
+            live_ids = sorted({str(r["worker_id"]).strip() for r in (res.data or []) if r.get("worker_id")})
             if self.worker_id not in live_ids:
                 live_ids.append(self.worker_id)
                 live_ids.sort()
@@ -87,14 +64,11 @@ class WorkerShardCoordinator:
             self.shard_index = live_ids.index(self.worker_id)
             self.coordination_healthy = True
         except Exception as e:
-            logging.warning(
-                "Shard coordinator fallback [%s]: %s", self.worker_id, e
-            )
+            logging.warning("Shard coordinator fallback [%s]: %s", self.worker_id, e)
             self.coordination_healthy = False
             self.shard_index, self.total_shards = 0, 1
 
         return self.shard_index, self.total_shards
-
     def owns_username(self, username: str) -> bool:
         if not self.coordination_healthy:
             return False
@@ -109,7 +83,6 @@ class WorkerShardCoordinator:
         return self.coordination_healthy and self.shard_index == 0
 
     def claim_account_lease(self, cloud: AFISCloudSync, username: str, lease_seconds: int = 300) -> bool:
-        """Atomically claim/renew one account lease; false means this worker must not trade it."""
         if not cloud.client or not self.coordination_healthy or not username:
             return False
         try:
@@ -138,7 +111,6 @@ class WorkerShardCoordinator:
             return False
 
     def fetch_shard_ctrader_accounts(self, cloud: AFISCloudSync) -> List[dict]:
-        """Fetch only this worker's eligible accounts through the restricted SQL RPC."""
         if not cloud.client or not self.coordination_healthy:
             return []
         try:
@@ -150,14 +122,9 @@ class WorkerShardCoordinator:
         except Exception as exc:
             logging.critical("Worker account RPC unavailable; trading disabled on this shard: %s", exc)
             return []
-
     def fetch_paginated_telegram_recipients(
         self, cloud: AFISCloudSync
     ) -> List[dict]:
-        """
-        Leader-only paginated recipient loader that extracts risk settings
-        directly from afis_users without per-user N+1 queries.
-        """
         if not cloud.client or not self.is_leader:
             return []
 
@@ -190,34 +157,24 @@ class WorkerShardCoordinator:
                     if not row.get("license_active", False):
                         continue
                     if row.get("expires_at"):
-                        exp = datetime.fromisoformat(
-                            row["expires_at"].replace("Z", "+00:00")
-                        )
+                        exp = datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00"))
                         if exp <= now_utc:
                             continue
 
-                running = (
-                    bool(row.get("bot_running", True))
-                    if row.get("bot_running") is not None
-                    else True
-                )
+                running = bool(row.get("bot_running", True)) if row.get("bot_running") is not None else True
                 if not running:
                     continue
 
-                cid = str(
-                    row.get("telegram_chat_id")
-                    or (admin_chat if is_own else "")
-                ).strip()
+                cid = str(row.get("telegram_chat_id") or (admin_chat if is_own else "")).strip()
                 if cid and cid not in seen_chats:
                     seen_chats.add(cid)
+                    policy = build_user_risk_policy(row)
                     recipients.append(
                         {
                             "username": "AFISBot",
                             "chat_id": cid,
-                            "min_rr": float(row.get("min_rr") or 2.0),
-                            "trade_pair": _normalize_trade_pair(
-                                row.get("trade_pair")
-                            ),
+                            "min_rr": policy.get("min_rr"),
+                            "trade_pair": normalize_trade_pair(policy.get("trade_pair")),
                         }
                     )
 
@@ -230,7 +187,7 @@ class WorkerShardCoordinator:
                 {
                     "username": "AFISBot",
                     "chat_id": admin_chat,
-                    "min_rr": 2.0,
+                    "min_rr": None,
                     "trade_pair": "All Pairs",
                 }
             )
@@ -238,39 +195,4 @@ class WorkerShardCoordinator:
 
 
 def extract_inline_user_settings(row: dict) -> dict:
-    """
-    Reads user risk settings directly from an already-fetched afis_users row,
-    eliminating per-user Supabase round-trips at 10,000+ user scale.
-    """
-    return {
-        "bot_running": (
-            bool(row.get("bot_running", True))
-            if row.get("bot_running") is not None
-            else True
-        ),
-        "trade_pair": _normalize_trade_pair(row.get("trade_pair")),
-        "risk_per_trade_pct": float(
-            row.get("risk_per_trade_pct")
-            if row.get("risk_per_trade_pct") is not None
-            else 0.0
-        ),
-        "min_rr": float(
-            row.get("min_rr") if row.get("min_rr") is not None else 0.0
-        ),
-        "max_daily_trades": int(
-            row.get("max_daily_trades")
-            if row.get("max_daily_trades") is not None
-            else 0
-        ),
-        "max_open_trades": int(
-            row.get("max_open_trades")
-            if row.get("max_open_trades") is not None
-            else 0
-        ),
-        "daily_loss_limit_pct": float(
-            row.get("daily_loss_limit_pct")
-            if row.get("daily_loss_limit_pct") is not None
-            else 0.0
-        ),
-    }
-
+    return build_user_risk_policy(row)
