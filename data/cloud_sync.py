@@ -116,7 +116,10 @@ class AFISCloudSync:
         if not self.client:
             return
         try:
-            self.client.table("afis_trades").insert(trade_dict).execute()
+            payload = dict(trade_dict)
+            if "entry_time" not in payload and payload.get("created_at"):
+                payload["entry_time"] = payload["created_at"]
+            self.client.table("afis_trades").insert(payload).execute()
             self.last_error = ""
         except Exception as e:
             self.last_error = str(e)
@@ -134,3 +137,4 @@ class AFISCloudSync:
         except Exception as e:
             self.last_error = str(e)
             return pd.DataFrame()
+
