@@ -27,13 +27,11 @@ MAX_CONCURRENT_USERS = int(os.getenv("MAX_CONCURRENT_USERS", "12"))
 CONNECT_STAGGER_SECONDS = 0.15
 MAX_LEARNED_TICKETS = 500
 
-
 def _resolve_active_pairs(trade_pair: object) -> Tuple[str, ...]:
     cleaned = str(trade_pair or "All Pairs").strip().upper()
     if cleaned in ("GBPUSD", "XAUUSD"):
         return (cleaned,)
     return ("GBPUSD", "XAUUSD")
-
 
 class MultiUserCTraderRunner:
     """
@@ -54,7 +52,6 @@ class MultiUserCTraderRunner:
         self.ctid_owner: Dict[str, str] = {}
         self._live_ticket_meta: Dict[int, dict] = {}
         self._learned_live_tickets: OrderedDict = OrderedDict()
-
     def _get_user_lock(self, username: str) -> threading.Lock:
         with self._pool_lock:
             if username not in self.user_locks:
@@ -104,7 +101,6 @@ class MultiUserCTraderRunner:
             guard.restore_state(parsed)
         except Exception:
             pass
-
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
             stale_users = [
@@ -158,7 +154,6 @@ class MultiUserCTraderRunner:
                 "Token refresh failed [%s]: %s", uname, res.get("error")
             )
             return False
-
         new_at = res["access_token"].strip()
         new_rt = (res.get("refresh_token") or rt).strip()
         expires_in = int(res.get("expires_in") or 2628000)
@@ -203,7 +198,6 @@ class MultiUserCTraderRunner:
         csec = u["ctrader_client_secret"].strip()
         tok = (u.get("ctrader_access_token") or "").strip()
         cred_sig = (cid, csec, tok, is_live)
-
         with self._pool_lock:
             existing_owner = self.ctid_owner.get(raw_acc_key)
             if existing_owner and existing_owner != uname:
@@ -254,7 +248,6 @@ class MultiUserCTraderRunner:
         )
         if not tok or self._token_needs_renewal(u):
             self._attempt_token_renewal(cloud, u, ex)
-
         val = ex.validate_credentials(timeout=25.0)
         if not val.get("ok") and val.get("wipe_token"):
             if self._attempt_token_renewal(cloud, u, ex):
@@ -303,7 +296,6 @@ class MultiUserCTraderRunner:
         with self._pool_lock:
             self.executors[uname] = ex
             self.guards[uname] = guard
-
         if not ex.start():
             self._update_telemetry(
                 cloud,
@@ -372,7 +364,6 @@ class MultiUserCTraderRunner:
             logging.warning(
                 "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
             )
-
     def _record_closed_live_trades(
         self, ai_shadow: AFISShadowClassifier, pnl_map: dict
     ) -> None:
@@ -427,7 +418,6 @@ class MultiUserCTraderRunner:
         if not lock.acquire(blocking=False):
             logging.info("Skipping overlapping cycle [%s]", uname)
             return set(), {}
-
         open_tickets: set = set()
         pnl_map: dict = {}
         try:
@@ -454,6 +444,7 @@ class MultiUserCTraderRunner:
             guard.max_open_trades = int(user_cfg["max_open_trades"])
             guard.daily_loss_limit_pct = float(user_cfg["daily_loss_limit_pct"])
             min_rr_val = float(user_cfg["min_rr"]) or 2.0
+            max_tier_rr = max(2, min(5, int(math.floor(min_rr_val + 1e-9))))
             ex.refresh_account_and_positions()
             time.sleep(1.0)
             pnl_map.update(ex.closed_pnl_by_position)
@@ -462,20 +453,38 @@ class MultiUserCTraderRunner:
                 if pos.get("ticket"):
                     open_tickets.add(int(pos["ticket"]))
             verifier = LiveExecutionVerifier(executor=ex, guard=guard, cloud=cloud)
+            latest_prices = {}
             pair_notes = []
             for symbol in active_pairs:
                 m5 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M5, 250)
                 m15 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M15, 250)
                 h1 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.H1, 250)
                 h4 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.H4, 250)
+                if m5 is not None and not m5.empty:
+                    latest_prices[symbol] = float(m5["close"].iloc[-1])
                 sig, ai_prob, feat_arr, stage_txt = None, 0.0, None, "Syncing broker candles"
-                if all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4)):
+                has_full_bars = all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4))
+                if has_full_bars:
                     ev = evaluate_alms_setup(m5, m15, h1, h4, min_rr=min_rr_val, symbol=symbol)
                     sig = ev.get("signal")
                     stage_txt = ev.get("stage", "Scanning")
                     if sig:
                         feat_arr = ai_shadow.extract_features(m15, h1, h4, sig["rr"], direction=sig["direction"])
                         ai_prob = float(ai_shadow.score_setup(m15, h1, h4, sig["rr"], symbol=symbol, direction=sig["direction"]).get("ai_win_prob", 0.0))
+                if not sig and symbol in shared_signals:
+                    sh = shared_signals[symbol]
+                    capped_rr = float(min(max_tier_rr, max(2, int(round(sh["rr"])))))
+                    risk_d = abs(float(sh["entry"]) - float(sh["sl"]))
+                    with ex._lock:
+                        b_bid, b_ask = ex._latest_bid.get(symbol), ex._latest_ask.get(symbol)
+                    broker_spot = (b_ask if sh["direction"] == "BUY" else b_bid) or latest_prices.get(symbol) or float(sh["entry"])
+                    if risk_d > 0 and broker_spot > 0:
+                        adj_sl = (broker_spot - risk_d) if sh["direction"] == "BUY" else (broker_spot + risk_d)
+                        adj_tp = (broker_spot + capped_rr * risk_d) if sh["direction"] == "BUY" else (broker_spot - capped_rr * risk_d)
+                        sig = {"direction": sh["direction"], "entry": float(sh["entry"]), "invalidation": float(adj_sl), "sl": float(adj_sl), "tp": float(adj_tp), "rr": capped_rr, "setup_model": sh.get("setup_model", "SHARED"), "event_id": sh.get("event_id", "")}
+                        if has_full_bars:
+                            feat_arr = ai_shadow.extract_features(m15, h1, h4, capped_rr, direction=sh["direction"])
+                        ai_prob = float(sh.get("ai_prob", 0.0))
                 if not sig:
                     pair_notes.append(f"{symbol}: {stage_txt}")
                     continue
@@ -524,4 +533,3 @@ class MultiUserCTraderRunner:
                 except Exception as exc:
                     logging.error("Concurrent worker exception [%s]: %s", uname, exc)
         return all_open_tickets, merged_pnl_map
-
