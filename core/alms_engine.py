@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
+from routes.risk_set import build_user_risk_policy, get_symbol_sl_bounds
 
 NY_TZ = ZoneInfo("America/New_York")
 
@@ -35,7 +36,6 @@ class TradeCandidate:
     extra: dict = field(default_factory=dict)
 
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
-    """Shared technical indicator utility for feature extraction."""
     data = df.copy()
     data["ema_50"] = data["close"].ewm(span=50, adjust=False).mean()
     data["ema_200"] = data["close"].ewm(span=200, adjust=False).mean()
@@ -55,7 +55,6 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data["ema_sep_atr"] = (data["ema_50"] - data["ema_200"]).abs() / data["atr_14"]
     data["ema_50_slope"] = (data["ema_50"] - data["ema_50"].shift(5)) / data["atr_14"]
     return data
-
 def _normalize_symbol(symbol: str) -> str:
     sym = str(symbol or "").upper().strip()
     if sym in ("GBPUSD", "GBP/USD", "GBPUSD=X"):
@@ -79,7 +78,7 @@ def _validate_ohlc_frame(df: pd.DataFrame, min_rows: int = 10) -> bool:
         return False
     return True
 
-def _validate_candidate(sig: dict, norm_sym: str, app_rr: float) -> tuple[bool, str, dict]:
+def _validate_candidate(sig: dict, norm_sym: str, policy: dict) -> tuple[bool, str, dict]:
     if not isinstance(sig, dict):
         return False, "Malformed candidate", {}
     direction = str(sig.get("direction") or "").upper().strip()
@@ -101,15 +100,17 @@ def _validate_candidate(sig: dict, norm_sym: str, app_rr: float) -> tuple[bool, 
     if direction == "SELL" and not (tp < entry < sl):
         return False, "Invalid SELL price ordering", {}
 
-    digits = 2 if norm_sym == "XAUUSD" else 5
-    target_rr = max(2.0, min(5.0, float(app_rr)))
-    cand_rr = float(sig.get("rr") or target_rr)
-    measured_rr = abs(tp - entry) / risk_dist
-    if cand_rr < 2.0 or cand_rr > target_rr + 1e-6:
-        return False, "Candidate RR outside configured target tier", {}
-    if abs(measured_rr - cand_rr) > 0.15:
-        return False, "TP distance does not match candidate RR", {}
+    sl_min, sl_max = get_symbol_sl_bounds(policy, norm_sym)
+    if sl_min is not None and risk_dist < float(sl_min) - 1e-9:
+        return False, "Stop distance below configured user minimum", {}
+    if sl_max is not None and risk_dist > float(sl_max) + 1e-9:
+        return False, "Stop distance above configured user maximum", {}
 
+    digits = 2 if norm_sym == "XAUUSD" else 5
+    measured_rr = abs(tp - entry) / risk_dist
+    user_min_rr = policy.get("min_rr")
+    if user_min_rr is not None and measured_rr + 1e-9 < float(user_min_rr):
+        return False, "Candidate RR below configured user minimum", {}
     sweep_ts = str(sig.get("sweep_time") or "").strip()
     trigger_ts = str(sig.get("trigger_time") or "").strip()
     event_id = str(sig.get("setup_event_id") or "").strip()
@@ -137,25 +138,25 @@ def _validate_candidate(sig: dict, norm_sym: str, app_rr: float) -> tuple[bool, 
     clean["entry"] = round(entry, digits)
     clean["sl"] = round(sl, digits)
     clean["tp"] = round(tp, digits)
-    clean["rr"] = float(cand_rr)
+    clean["rr"] = round(measured_rr, 4)
+    clean["reward_dist"] = round(abs(tp - entry), digits)
+    clean["risk_dist"] = round(risk_dist, digits)
+    clean["use_be"] = bool(policy.get("use_be", False))
     clean["setup_event_id"] = event_id
     clean["trigger_time"] = trigger_ts
     clean["retest_time"] = retest_ts
     clean.setdefault("sweep_extreme", float(sig.get("sweep_extreme") or sig.get("invalidation_price") or 0.0))
-    clean["structure_evidence"] = (
-        f"H4={sig.get('h4_state', 'UNKNOWN')}; H1={sig.get('h1_state', 'UNKNOWN')}"
-    )
+    clean["structure_evidence"] = f"H4={sig.get('h4_state', 'UNKNOWN')}; H1={sig.get('h1_state', 'UNKNOWN')}"
     clean.setdefault("expiry_condition", "M5 retest confirmation is valid only while signal age is <=10 minutes")
-    clean["risk_dist"] = round(risk_dist, digits)
     return True, "OK", clean
-
 def evaluate_alms_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
     h1: pd.DataFrame,
     h4: pd.DataFrame,
-    min_rr: float = 2.0,
+    min_rr: float | None = None,
     symbol: str = "",
+    risk_policy: dict | None = None,
 ) -> dict:
     from core.gbp_usd import evaluate_gbpusd_setup
     from core.xau_usd import evaluate_xauusd_setup
@@ -169,6 +170,16 @@ def evaluate_alms_setup(
             "h1": "UNKNOWN",
         }
 
+    policy = build_user_risk_policy(risk_policy if risk_policy is not None else {"min_rr": min_rr})
+    allowed_pair = str(policy.get("trade_pair") or "All Pairs")
+    if allowed_pair in ("GBPUSD", "XAUUSD") and allowed_pair != norm_sym:
+        return {
+            "signal": None,
+            "stage": f"Skipped: active pair filter set to {allowed_pair}",
+            "h4": "UNKNOWN",
+            "h1": "UNKNOWN",
+        }
+
     if not (_validate_ohlc_frame(m5, 25) and _validate_ohlc_frame(m15, 35) and _validate_ohlc_frame(h1, 65) and _validate_ohlc_frame(h4, 30)):
         return {
             "signal": None,
@@ -177,18 +188,17 @@ def evaluate_alms_setup(
             "h1": "RANGING",
         }
 
-    app_rr = max(2.0, min(5.0, float(min_rr)))
     raw_res = (
-        evaluate_xauusd_setup(m5, m15, h1, h4, min_rr=app_rr)
+        evaluate_xauusd_setup(m5, m15, h1, h4)
         if norm_sym == "XAUUSD"
-        else evaluate_gbpusd_setup(m5, m15, h1, h4, min_rr=app_rr)
+        else evaluate_gbpusd_setup(m5, m15, h1, h4)
     )
 
     sig = raw_res.get("signal")
     if sig is None:
         return raw_res
 
-    ok, reason, clean_sig = _validate_candidate(sig, norm_sym, app_rr)
+    ok, reason, clean_sig = _validate_candidate(sig, norm_sym, policy)
     if not ok:
         raw_res["signal"] = None
         raw_res["stage"] = f"Engine rejected candidate: {reason}"
@@ -196,17 +206,19 @@ def evaluate_alms_setup(
 
     raw_res["signal"] = clean_sig
     return raw_res
-
 def _ny_trading_day(ts: pd.Timestamp) -> str:
     t = pd.Timestamp(ts)
     t_ny = t.tz_convert(NY_TZ) if t.tzinfo is not None else t.tz_localize("UTC").tz_convert(NY_TZ)
     return (t_ny + pd.Timedelta(hours=7)).strftime("%Y-%m-%d")
 
-def _simulate_bar_exit(tr: dict, m15_bar: pd.Series, m5_slice: pd.DataFrame, spread_cost: float, fallback_to_m15: bool = True) -> tuple[bool, str, float]:
-    """
-    Resolves pure SL/TP ordering using M5 sub-candles for causal price
-    sequencing. Falls back conservatively to SL-first when sub-bars are absent.
-    """
+def _simulate_bar_exit(
+    tr: dict,
+    m15_bar: pd.Series,
+    m5_slice: pd.DataFrame,
+    spread_cost: float,
+    fallback_to_m15: bool = True,
+    use_be: bool = False,
+) -> tuple[bool, str, float]:
     if m5_slice is None or m5_slice.empty:
         if not fallback_to_m15:
             return False, "", 0.0
@@ -219,40 +231,62 @@ def _simulate_bar_exit(tr: dict, m15_bar: pd.Series, m5_slice: pd.DataFrame, spr
         lo = float(sb["low"])
         if tr["direction"] == "BUY":
             if lo <= tr["sl"]:
-                return True, "SL", -tr["risk_amt"] - spread_cost
+                exit_tag = "BE" if tr.get("be_moved") else "SL"
+                pnl = -spread_cost if exit_tag == "BE" else -tr["risk_amt"] - spread_cost
+                return True, exit_tag, pnl
             if hi >= tr["tp"]:
                 return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
+            if use_be and not tr.get("be_moved") and tr["risk_dist"] > 0 and hi >= tr["entry"] + tr["risk_dist"]:
+                tr["sl"] = tr["entry"]
+                tr["be_moved"] = True
         else:
             if hi >= tr["sl"]:
-                return True, "SL", -tr["risk_amt"] - spread_cost
+                exit_tag = "BE" if tr.get("be_moved") else "SL"
+                pnl = -spread_cost if exit_tag == "BE" else -tr["risk_amt"] - spread_cost
+                return True, exit_tag, pnl
             if lo <= tr["tp"]:
                 return True, "TP", (tr["risk_amt"] * tr["rr"]) - spread_cost
+            if use_be and not tr.get("be_moved") and tr["risk_dist"] > 0 and lo <= tr["entry"] - tr["risk_dist"]:
+                tr["sl"] = tr["entry"]
+                tr["be_moved"] = True
 
     return False, "", 0.0
-
 def run_mobile_backtest(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
     h1: pd.DataFrame,
     h4: pd.DataFrame,
-    risk_pct: float,
-    min_rr: float,
+    risk_pct: float | None = None,
+    min_rr: float | None = None,
     start_bal: float = 10000.0,
-    max_daily_trades: int = 5,
-    max_open_trades: int = 5,
-    daily_loss_limit_pct: float = 100.0,
+    max_daily_trades: int | None = None,
+    max_open_trades: int | None = None,
+    daily_loss_limit_pct: float | None = None,
     symbol: str = "GBPUSD",
     ai_classifier=None,
     cloud=None,
+    risk_policy: dict | None = None,
 ):
     norm_sym = _normalize_symbol(symbol)
     if not norm_sym:
         return pd.DataFrame(), start_bal
 
-    eff_risk_pct = max(0.0, min(2.0, float(risk_pct)))
-    cap_daily = min(5, max(1, int(max_daily_trades))) if int(max_daily_trades) > 0 else 0
-    cap_open = min(5, max(1, int(max_open_trades))) if int(max_open_trades) > 0 else 0
-    cap_dd_pct = max(0.0, min(10.0, float(daily_loss_limit_pct)))
+    policy = build_user_risk_policy(
+        risk_policy
+        if risk_policy is not None
+        else {
+            "risk_per_trade_pct": risk_pct,
+            "min_rr": min_rr,
+            "max_daily_trades": max_daily_trades,
+            "max_open_trades": max_open_trades,
+            "daily_loss_limit_pct": daily_loss_limit_pct,
+        }
+    )
+    eff_risk_pct = policy.get("risk_per_trade_pct")
+    cap_daily = policy.get("max_daily_trades")
+    cap_open = policy.get("max_open_trades")
+    cap_dd_pct = policy.get("daily_loss_limit_pct")
+    use_be = bool(policy.get("use_be", False))
 
     balance = float(start_bal)
     trades = []
@@ -263,7 +297,6 @@ def run_mobile_backtest(
     day_start_bal = balance
     daily_trades_taken = 0
     daily_locked = False
-
     for i in range(210, len(m15) - 1):
         ts = m15.index[i]
         next_ts = m15.index[i + 1]
@@ -280,7 +313,7 @@ def run_mobile_backtest(
         still_open = []
         for tr in open_trades:
             spread_cost = round(tr["risk_amt"] * 0.03, 2)
-            closed, res_lbl, pnl = _simulate_bar_exit(tr, bar, m5_sub, spread_cost)
+            closed, res_lbl, pnl = _simulate_bar_exit(tr, bar, m5_sub, spread_cost, use_be=use_be)
             if closed:
                 balance += pnl
                 tr["exit_time"] = ts
@@ -299,20 +332,23 @@ def run_mobile_backtest(
                 still_open.append(tr)
         open_trades = still_open
 
-        if cap_dd_pct > 0 and day_start_bal > 0:
+        if cap_dd_pct is not None and float(cap_dd_pct) > 0 and day_start_bal > 0:
             close_px = float(bar["close"])
             unrealized = sum(
                 tr["risk_amt"] * (((close_px - tr["entry"]) if tr["direction"] == "BUY" else (tr["entry"] - close_px)) / tr["risk_dist"])
                 for tr in open_trades
             )
-            if ((day_start_bal - (balance + unrealized)) / day_start_bal) * 100.0 >= cap_dd_pct:
+            if ((day_start_bal - (balance + unrealized)) / day_start_bal) * 100.0 >= float(cap_dd_pct):
                 daily_locked = True
 
-        if eff_risk_pct <= 0 or cap_daily <= 0 or cap_open <= 0 or daily_locked or daily_trades_taken >= cap_daily or len(open_trades) >= cap_open:
+        if eff_risk_pct is None or float(eff_risk_pct) <= 0 or daily_locked:
             continue
-
+        if cap_daily is not None and daily_trades_taken >= int(cap_daily):
+            continue
+        if cap_open is not None and len(open_trades) >= int(cap_open):
+            continue
         m15_win, h1_win, h4_win, m5_win = m15.iloc[: i + 1].tail(240), h1.loc[:ts].tail(240), h4.loc[:ts].tail(240), m5.loc[:ts].tail(80)
-        sig = evaluate_alms_setup(m5_win, m15_win, h1_win, h4_win, min_rr=min_rr, symbol=norm_sym).get("signal")
+        sig = evaluate_alms_setup(m5_win, m15_win, h1_win, h4_win, symbol=norm_sym, risk_policy=policy).get("signal")
         if sig:
             sig_id = (norm_sym, sig.get("setup_model", ""), sig["direction"], str(sig["sweep_time"]), trade_day)
             if sig_id in taken_signals:
@@ -326,8 +362,6 @@ def run_mobile_backtest(
                 ok_ai, _ = ai_classifier.evaluate_trade_filter(norm_sym, sig["direction"], sig["rr"], sc["ai_win_prob"], bar_time=bar_dt, sl=sig["sl"], tp=sig["tp"], is_backtest=True, features=feat_arr)
                 if not ok_ai:
                     continue
-            # A strategy signal is not a fill. Model the intended FVG limit entry
-            # only if a later M5 candle actually trades through that price.
             if m5_sub is None or m5_sub.empty:
                 continue
             entry_price = float(sig["entry"])
@@ -346,15 +380,15 @@ def run_mobile_backtest(
                 "sl": sig["sl"],
                 "tp": sig["tp"],
                 "rr": sig["rr"],
+                "be_moved": False,
                 "setup_model": sig.get("setup_model", ""),
                 "setup_event_id": sig.get("setup_event_id", ""),
                 "session": sig.get("session", ""),
                 "features": feat_list,
                 "risk_dist": sig["risk_dist"],
-                "risk_amt": balance * (eff_risk_pct / 100.0),
+                "risk_amt": balance * (float(eff_risk_pct) / 100.0),
             }
             spread_cost = round(trade["risk_amt"] * 0.03, 2)
-            # If the entry candle also reaches the stop, assume the adverse sequence.
             stop_hit_on_fill_bar = (
                 float(fill_bar["low"]) <= trade["sl"]
                 if trade["direction"] == "BUY"
@@ -372,10 +406,9 @@ def run_mobile_backtest(
                         setup_model=trade.get("setup_model", ""),
                     )
                 continue
-
             later_m5 = m5_sub.iloc[fill_pos + 1:]
             closed, res_lbl, pnl = _simulate_bar_exit(
-                trade, bar, later_m5, spread_cost, fallback_to_m15=False
+                trade, bar, later_m5, spread_cost, fallback_to_m15=False, use_be=use_be
             )
             if closed:
                 balance += pnl
@@ -391,8 +424,6 @@ def run_mobile_backtest(
             else:
                 open_trades.append(trade)
 
-    # Close any remaining positions at the final available close so ending balance
-    # includes mark-to-market PnL instead of silently omitting open risk.
     if open_trades and len(m15) >= 2:
         final_ts = m15.index[-2]
         final_px = float(m15["close"].iloc[-2])
