@@ -49,9 +49,9 @@ def build_user_risk_policy(raw: dict | None) -> dict:
         "gbpusd_sl_max_pips": _parse_optional_float(src.get("gbpusd_sl_max_pips")),
         "xauusd_sl_min_usd": _parse_optional_float(src.get("xauusd_sl_min_usd")),
         "xauusd_sl_max_usd": _parse_optional_float(src.get("xauusd_sl_max_usd")),
+        "fvg_cooldown_minutes": _parse_optional_int(src.get("fvg_cooldown_minutes")),
         "use_be": _parse_bool(src.get("use_be", False)),
     }
-
 def load_user_risk_policy(cloud_client, username: str) -> dict:
     return build_user_risk_policy(cloud_client.get_user_settings(username))
 
@@ -80,6 +80,7 @@ async def save_risk(
     gbpusd_sl_max_pips: str = Form(""),
     xauusd_sl_min_usd: str = Form(""),
     xauusd_sl_max_usd: str = Form(""),
+    fvg_cooldown_minutes: str = Form(""),
     use_be: str = Form("0"),
 ):
     user = get_current_user(request)
@@ -100,6 +101,7 @@ async def save_risk(
             "gbpusd_sl_max_pips": gbpusd_sl_max_pips,
             "xauusd_sl_min_usd": xauusd_sl_min_usd,
             "xauusd_sl_max_usd": xauusd_sl_max_usd,
+            "fvg_cooldown_minutes": fvg_cooldown_minutes,
             "use_be": use_be,
         }
     )
@@ -110,4 +112,3 @@ async def save_risk(
             float(new_cfg["risk_per_trade_pct"] or 0.0),
         )
     return dash_redirect(section="risk", ok="Risk settings updated")
-
