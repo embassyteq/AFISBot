@@ -2,7 +2,6 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import RedirectResponse
 
 from routes.shared import cloud, get_current_user
-from routes.dash_render import dash_redirect
 
 router = APIRouter()
 
@@ -83,6 +82,8 @@ async def save_risk(
     fvg_cooldown_minutes: str = Form(""),
     use_be: str = Form("0"),
 ):
+    from routes.dash_render import dash_redirect
+
     user = get_current_user(request)
     if not user:
         return RedirectResponse(url="/", status_code=303)
