@@ -52,7 +52,6 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     data["ema_sep_atr"] = (data["ema_50"] - data["ema_200"]).abs() / data["atr_14"]
     data["ema_50_slope"] = (data["ema_50"] - data["ema_50"].shift(5)) / data["atr_14"]
     return data
-
 def _normalize_symbol(symbol: str) -> str:
     sym = str(symbol or "").upper().strip()
     if sym in ("GBPUSD", "GBP/USD", "GBPUSD=X"):
@@ -82,33 +81,27 @@ def _validate_candidate(sig: dict, norm_sym: str, app_rr: float) -> tuple[bool, 
     direction = str(sig.get("direction") or "").upper().strip()
     if direction not in ("BUY", "SELL"):
         return False, "Invalid direction", {}
-
     entry = float(sig.get("entry") or 0.0)
     sl = float(sig.get("sl") or 0.0)
     tp = float(sig.get("tp") or 0.0)
     if entry <= 0 or sl <= 0 or tp <= 0:
         return False, "Missing or non-positive price levels", {}
-
     risk_dist = abs(entry - sl)
     if risk_dist <= 0:
         return False, "Non-positive stop distance", {}
-
     if direction == "BUY" and not (sl < entry < tp):
         return False, "Invalid BUY price ordering", {}
     if direction == "SELL" and not (tp < entry < sl):
         return False, "Invalid SELL price ordering", {}
-
     digits = 2 if norm_sym == "XAUUSD" else 5
     target_rr = max(2.0, min(5.0, float(app_rr)))
     cand_rr = float(sig.get("rr") or target_rr)
     if cand_rr < 2.0 or cand_rr > target_rr + 1e-6:
         cand_rr = target_rr
         tp = round(entry + cand_rr * risk_dist, digits) if direction == "BUY" else round(entry - cand_rr * risk_dist, digits)
-
     sweep_ts = str(sig.get("sweep_time") or "").strip()
     if not sweep_ts:
         return False, "Missing event timestamp for deduplication", {}
-
     clean = dict(sig)
     clean["symbol"] = norm_sym
     clean["direction"] = direction
@@ -118,7 +111,6 @@ def _validate_candidate(sig: dict, norm_sym: str, app_rr: float) -> tuple[bool, 
     clean["rr"] = float(cand_rr)
     clean["risk_dist"] = round(risk_dist, digits)
     return True, "OK", clean
-
 def evaluate_alms_setup(
     m5: pd.DataFrame,
     m15: pd.DataFrame,
@@ -171,10 +163,9 @@ def _ny_trading_day(ts: pd.Timestamp) -> str:
     t = pd.Timestamp(ts)
     t_ny = t.tz_convert(NY_TZ) if t.tzinfo is not None else t.tz_localize("UTC").tz_convert(NY_TZ)
     return (t_ny + pd.Timedelta(hours=7)).strftime("%Y-%m-%d")
-
 def _simulate_bar_exit(tr: dict, m15_bar: pd.Series, m5_slice: pd.DataFrame, spread_cost: float) -> tuple[bool, str, float]:
     """
-    Resolves pure SL/TP ordering using M5 sub-candles for causal price
+    Resolves pure initial SL/TP ordering using M5 sub-candles for causal price
     sequencing. Falls back conservatively to SL-first when sub-bars are absent.
     """
     sub_bars = m5_slice if (m5_slice is not None and not m5_slice.empty) else pd.DataFrame([m15_bar])
@@ -218,17 +209,8 @@ def run_mobile_backtest(
     cap_daily = max(1, int(max_daily_trades)) if int(max_daily_trades) > 0 else 0
     cap_open = max(1, int(max_open_trades)) if int(max_open_trades) > 0 else 0
     cap_dd_pct = max(0.0, min(100.0, float(daily_loss_limit_pct)))
-
-    balance = float(start_bal)
-    trades = []
-    open_trades = []
-    taken_signals = set()
-
-    current_day = None
-    day_start_bal = balance
-    daily_trades_taken = 0
-    daily_locked = False
-
+    balance, trades, open_trades, taken_signals = float(start_bal), [], [], set()
+    current_day, day_start_bal, daily_trades_taken, daily_locked = None, balance, 0, False
     for i in range(210, len(m15) - 1):
         ts = m15.index[i]
         next_ts = m15.index[i + 1]
@@ -248,28 +230,17 @@ def run_mobile_backtest(
             closed, res_lbl, pnl = _simulate_bar_exit(tr, bar, m5_sub, spread_cost)
             if closed:
                 balance += pnl
-                tr["exit_time"] = ts
-                tr["result"] = res_lbl
-                tr["pnl"] = round(pnl, 2)
-                tr["balance"] = round(balance, 2)
+                tr["exit_time"], tr["result"], tr["pnl"], tr["balance"] = ts, res_lbl, round(pnl, 2), round(balance, 2)
                 trades.append(tr)
                 if ai_classifier is not None and hasattr(ai_classifier, "observe_closed_trade"):
-                    ai_classifier.observe_closed_trade(
-                        symbol=norm_sym, direction=tr["direction"], entry_time=str(tr["entry_time"]),
-                        entry=tr["entry"], sl=tr["sl"], tp=tr["tp"], rr=tr["rr"],
-                        pnl=tr["pnl"], result=res_lbl, features=tr.get("features"),
-                        setup_model=tr.get("setup_model", ""),
-                    )
+                    ai_classifier.observe_closed_trade(symbol=norm_sym, direction=tr["direction"], entry_time=str(tr["entry_time"]), entry=tr["entry"], sl=tr["sl"], tp=tr["tp"], rr=tr["rr"], pnl=tr["pnl"], result=res_lbl, features=tr.get("features"), setup_model=tr.get("setup_model", ""))
             else:
                 still_open.append(tr)
         open_trades = still_open
 
         if cap_dd_pct > 0 and day_start_bal > 0:
             close_px = float(bar["close"])
-            unrealized = sum(
-                tr["risk_amt"] * (((close_px - tr["entry"]) if tr["direction"] == "BUY" else (tr["entry"] - close_px)) / tr["risk_dist"])
-                for tr in open_trades
-            )
+            unrealized = sum(tr["risk_amt"] * (((close_px - tr["entry"]) if tr["direction"] == "BUY" else (tr["entry"] - close_px)) / tr["risk_dist"]) for tr in open_trades)
             if ((day_start_bal - (balance + unrealized)) / day_start_bal) * 100.0 >= cap_dd_pct:
                 daily_locked = True
 
