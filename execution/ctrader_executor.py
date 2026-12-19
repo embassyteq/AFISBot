@@ -63,7 +63,6 @@ class CTraderOpenAPIExecutor:
         self.access_token = access_token
         self.account_id = int(account_id)
         self.is_live = is_live
-
         self.symbol_overrides = {
             k.upper(): v for k, v in (symbol_overrides or {}).items()
         }
@@ -86,10 +85,8 @@ class CTraderOpenAPIExecutor:
         self._refresh_evt: Optional[threading.Event] = None
         self._refresh_result: Optional[dict] = None
 
-        # cTrader TraderRes exposes account balance in this integration.
-        # This is NOT broker-reported equity and excludes unrealised PnL.
         self.balance = 0.0
-        self.equity = 0.0  # estimated balance plus marked floating PnL when positions exist
+        self.equity = 0.0
         self.equity_source = "balance_proxy_not_live_equity"
         self.money_digits = 2
         self.deposit_asset_id: Optional[int] = None
@@ -121,7 +118,6 @@ class CTraderOpenAPIExecutor:
         self._bar_results: Dict[str, pd.DataFrame] = {}
         self._pending_orders: Dict[str, threading.Event] = {}
         self._order_results: Dict[str, dict] = {}
-
     def _send_now(self, req, client_msg_id: Optional[str] = None) -> None:
         if not self.client:
             return
@@ -184,7 +180,6 @@ class CTraderOpenAPIExecutor:
             reactor.callFromThread(self._stop_old_client_now)
         else:
             self._stop_old_client_now()
-
     def _reset_auth_state(self, clear_specs: bool = False) -> None:
         with self._lock:
             self.tcp_connected = False
@@ -239,12 +234,9 @@ class CTraderOpenAPIExecutor:
         if not already_app:
             self._reset_auth_state(clear_specs=False)
             if not reactor.running:
-                threading.Thread(
-                    target=self._run_reactor, daemon=True
-                ).start()
+                threading.Thread(target=self._run_reactor, daemon=True).start()
             else:
                 reactor.callFromThread(self._bind_and_start_client)
-
             deadline = time.time() + timeout
             while time.time() < deadline:
                 with self._lock:
@@ -297,12 +289,9 @@ class CTraderOpenAPIExecutor:
         else:
             self._reset_auth_state(clear_specs=True)
             if not reactor.running:
-                threading.Thread(
-                    target=self._run_reactor, daemon=True
-                ).start()
+                threading.Thread(target=self._run_reactor, daemon=True).start()
             else:
                 reactor.callFromThread(self._bind_and_start_client)
-
         for _ in range(90):
             with self._lock:
                 done = (
@@ -330,39 +319,19 @@ class CTraderOpenAPIExecutor:
         if not self.client_id.strip() or not self.client_secret.strip():
             pf = classify_auth_error("app_auth", "MISSING_APP_KEYS")
             self.last_preflight = pf
-            return {
-                "ok": False,
-                "stage": pf.stage,
-                "error": pf.reason,
-                "wipe_token": pf.wipe_token,
-                "resolved_ctid": None,
-            }
+            return {"ok": False, "stage": pf.stage, "error": pf.reason, "wipe_token": pf.wipe_token, "resolved_ctid": None}
         if not self.access_token.strip() or self.account_id <= 0:
             pf = classify_auth_error("account_list", "MISSING_TOKEN_OR_ID")
             self.last_preflight = pf
-            return {
-                "ok": False,
-                "stage": pf.stage,
-                "error": pf.reason,
-                "wipe_token": pf.wipe_token,
-                "resolved_ctid": None,
-            }
+            return {"ok": False, "stage": pf.stage, "error": pf.reason, "wipe_token": pf.wipe_token, "resolved_ctid": None}
 
         probe_err = self._probe_tls_endpoint()
         if probe_err:
-            return {
-                "ok": False,
-                "stage": "tls_connect",
-                "error": probe_err,
-                "wipe_token": False,
-                "resolved_ctid": None,
-            }
+            return {"ok": False, "stage": "tls_connect", "error": probe_err, "wipe_token": False, "resolved_ctid": None}
 
         self._reset_auth_state(clear_specs=False)
         if not reactor.running:
-            threading.Thread(
-                target=self._run_reactor, daemon=True
-            ).start()
+            threading.Thread(target=self._run_reactor, daemon=True).start()
         else:
             reactor.callFromThread(self._bind_and_start_client)
 
@@ -371,36 +340,16 @@ class CTraderOpenAPIExecutor:
             with self._lock:
                 if self.account_authed:
                     pf = self.last_preflight
-                    return {
-                        "ok": True,
-                        "stage": "account_id",
-                        "error": None,
-                        "wipe_token": False,
-                        "resolved_ctid": self.account_id,
-                        "id_note": pf.reason if pf else "matched_ctid",
-                    }
+                    return {"ok": True, "stage": "account_id", "error": None, "wipe_token": False, "resolved_ctid": self.account_id, "id_note": pf.reason if pf else "matched_ctid"}
                 err = self._auth_stage_error or self.last_error
                 pf = self.last_preflight
             if err:
                 stage = pf.stage if pf else self._current_auth_stage()
-                return {
-                    "ok": False,
-                    "stage": stage,
-                    "error": pf.reason if pf else err,
-                    "wipe_token": pf.wipe_token if pf else (stage != "account_id"),
-                    "resolved_ctid": pf.resolved_ctid if pf else None,
-                }
+                return {"ok": False, "stage": stage, "error": pf.reason if pf else err, "wipe_token": pf.wipe_token if pf else (stage != "account_id"), "resolved_ctid": pf.resolved_ctid if pf else None}
             time.sleep(0.25)
 
         stage = self._current_auth_stage()
-        return {
-            "ok": False,
-            "stage": stage,
-            "error": f"Validation timeout at {stage}",
-            "wipe_token": False,
-            "resolved_ctid": None,
-        }
-
+        return {"ok": False, "stage": stage, "error": f"Validation timeout at {stage}", "wipe_token": False, "resolved_ctid": None}
     def _run_reactor(self):
         reactor.callWhenRunning(self._bind_and_start_client)
         if not reactor.running:
@@ -460,7 +409,6 @@ class CTraderOpenAPIExecutor:
             if pair == want:
                 return s
         return None
-
     def _find_usd_conversion_symbol(self) -> None:
         if self.deposit_asset_id is None:
             return
@@ -503,7 +451,6 @@ class CTraderOpenAPIExecutor:
             self._request_bootstrap_metadata()
 
     def _update_equity_estimate(self) -> None:
-        """Estimate equity as balance plus quote-marked open PnL for USD-quoted AFIS symbols."""
         with self._lock:
             balance = float(self.balance)
             positions = list(self.open_positions)
@@ -535,7 +482,6 @@ class CTraderOpenAPIExecutor:
                 floating += pnl_quote_usd * usd_to_account
             self.equity = max(0.0, balance + floating)
             self.equity_source = "estimated_balance_plus_floating_pnl_excludes_fees"
-
     def refresh_account_and_positions(self):
         t_req = ProtoOATraderReq()
         t_req.ctidTraderAccountId = self.account_id
@@ -587,7 +533,6 @@ class CTraderOpenAPIExecutor:
         rec_req = ProtoOAReconcileReq()
         rec_req.ctidTraderAccountId = self.account_id
         self._send_now(rec_req)
-
     def _on_message(self, client, message):
         payload = Protobuf.extract(message)
         msg_id = getattr(message, "clientMsgId", "")
@@ -615,12 +560,7 @@ class CTraderOpenAPIExecutor:
 
             pf = classify_auth_error(stage, code)
             detail = f"{pf.reason} ({desc})" if desc else pf.reason
-            logging.error(
-                "cTrader error stage=%s reason=%s wipe_token=%s",
-                pf.stage,
-                detail,
-                pf.wipe_token,
-            )
+            logging.error("cTrader error stage=%s reason=%s wipe_token=%s", pf.stage, detail, pf.wipe_token)
             with self._lock:
                 if self._refresh_evt is not None:
                     self._refresh_result = {"ok": False, "error": detail}
@@ -649,7 +589,6 @@ class CTraderOpenAPIExecutor:
                 req = ProtoOAGetAccountListByAccessTokenReq()
                 req.accessToken = self.access_token
                 self._send_now(req)
-
         elif isinstance(payload, ProtoOAGetAccountListByAccessTokenRes):
             rows = [
                 {
@@ -659,9 +598,7 @@ class CTraderOpenAPIExecutor:
                 }
                 for a in payload.ctidTraderAccount
             ]
-            allowed = {
-                r["ctidTraderAccountId"]: r["isLive"] for r in rows
-            }
+            allowed = {r["ctidTraderAccountId"]: r["isLive"] for r in rows}
             pf = classify_demo_id(self.account_id, rows)
             with self._lock:
                 self.token_authed = True
@@ -673,10 +610,7 @@ class CTraderOpenAPIExecutor:
                 return
 
             if pf.reason == "broker_login_given":
-                logging.info(
-                    "Resolved broker login to ctidTraderAccountId=%s",
-                    pf.resolved_ctid,
-                )
+                logging.info("Resolved broker login to ctidTraderAccountId=%s", pf.resolved_ctid)
                 self.account_id = pf.resolved_ctid
 
             if allowed[self.account_id] != self.is_live:
@@ -705,17 +639,12 @@ class CTraderOpenAPIExecutor:
 
         elif isinstance(payload, ProtoOAAssetListRes):
             with self._lock:
-                self._assets_by_id = {
-                    int(a.assetId): a.name.upper() for a in payload.asset
-                }
+                self._assets_by_id = {int(a.assetId): a.name.upper() for a in payload.asset}
             self._maybe_fetch_full_specs()
-
         elif isinstance(payload, ProtoOASymbolsListRes):
             with self._lock:
                 self._light_symbols = list(payload.symbol)
-                self._light_by_id = {
-                    int(s.symbolId): s for s in self._light_symbols
-                }
+                self._light_by_id = {int(s.symbolId): s for s in self._light_symbols}
             self._maybe_fetch_full_specs()
 
         elif isinstance(payload, ProtoOASymbolByIdRes):
@@ -726,12 +655,8 @@ class CTraderOpenAPIExecutor:
                     if not canonical:
                         continue
                     light = self._light_by_id.get(sid)
-                    b_id = int(
-                        getattr(s, "baseAssetId", getattr(light, "baseAssetId", 0))
-                    )
-                    q_id = int(
-                        getattr(s, "quoteAssetId", getattr(light, "quoteAssetId", 0))
-                    )
+                    b_id = int(getattr(s, "baseAssetId", getattr(light, "baseAssetId", 0)))
+                    q_id = int(getattr(s, "quoteAssetId", getattr(light, "quoteAssetId", 0)))
                     b_name = getattr(light, "symbolName", canonical)
                     self.specs[canonical] = SymbolSpec(
                         symbol_id=sid,
@@ -775,11 +700,8 @@ class CTraderOpenAPIExecutor:
             ask = self._latest_ask.get(canonical)
             spec = self.specs.get(canonical)
             if bid and ask and ask >= bid and spec:
-                self.current_spread_points[canonical] = int(
-                    round((ask - bid) * (10 ** spec.digits))
-                )
+                self.current_spread_points[canonical] = int(round((ask - bid) * (10 ** spec.digits)))
             self._update_equity_estimate()
-
     def _resolve_pending_order(self, msg_id: str, result: dict) -> None:
         target = msg_id if msg_id in self._pending_orders else None
         if target is None and len(self._pending_orders) == 1:
@@ -819,7 +741,6 @@ class CTraderOpenAPIExecutor:
                         init_r = abs(entry_px - sl_px)
                         if init_r > 0:
                             self._initial_risk_by_pos[pid] = init_r
-
                     positions.append(
                         {
                             "ticket": pid,
@@ -881,7 +802,6 @@ class CTraderOpenAPIExecutor:
                 self._deals_by_position = deals_map
                 if self._deals_evt is not None:
                     self._deals_evt.set()
-
         elif isinstance(payload, ProtoOAOrderErrorEvent):
             err = f"{getattr(payload, 'errorCode', '')}: {getattr(payload, 'description', 'Order error')}"
             self._resolve_pending_order(msg_id, {"ok": False, "error": err})
@@ -892,7 +812,6 @@ class CTraderOpenAPIExecutor:
             self._bar_results[key] = df
             if key in self._bar_events:
                 self._bar_events[key].set()
-
     def fetch_historical_deals(self, days: int = 14, timeout: float = 10.0) -> Dict[int, dict]:
         if not self.account_authed:
             return {}
@@ -942,16 +861,14 @@ class CTraderOpenAPIExecutor:
         if not evt.wait(timeout=10.0):
             return None
         df = self._bar_results.get(key)
-        # Return raw broker bars. Strategy modules own the single completed-bar trim.
         return df.tail(count) if (df is not None and not df.empty) else df
-
     def place_market_order(
         self,
         symbol: str,
         direction: str,
         stop_loss: float,
         take_profit: float,
-        risk_pct: float = 1.0,
+        risk_pct: Optional[float] = None,
         entry_price: Optional[float] = None,
     ) -> dict:
         direction = str(direction or "").upper().strip()
@@ -964,8 +881,8 @@ class CTraderOpenAPIExecutor:
             equity = self.equity
             if not spec:
                 return {"ok": False, "error": f"{symbol} not resolved"}
-            if not (0.0 < float(risk_pct) <= 2.0):
-                return {"ok": False, "error": "Risk per trade must be greater than 0% and no more than the 2% system ceiling"}
+            if risk_pct is None or float(risk_pct) <= 0.0:
+                return {"ok": False, "error": "Risk per trade must be configured above 0%"}
             if equity <= 0:
                 return {"ok": False, "error": "Account equity estimate unavailable; new order blocked"}
             if not bid or not ask:
@@ -999,7 +916,7 @@ class CTraderOpenAPIExecutor:
             if not usd_to_acct:
                 return {"ok": False, "error": "Missing USD conversion quote"}
 
-            risk_acct = equity * (risk_pct / 100.0)
+            risk_acct = equity * (float(risk_pct) / 100.0)
             units = risk_acct / (stop_dist * usd_to_acct)
             vol_cents = self._floor_volume(spec, int(units * 100))
             if vol_cents is None:
@@ -1013,9 +930,7 @@ class CTraderOpenAPIExecutor:
         req.ctidTraderAccountId = self.account_id
         req.symbolId = spec.symbol_id
         req.orderType = ProtoOAOrderType.MARKET
-        req.tradeSide = (
-            ProtoOATradeSide.BUY if direction == "BUY" else ProtoOATradeSide.SELL
-        )
+        req.tradeSide = ProtoOATradeSide.BUY if direction == "BUY" else ProtoOATradeSide.SELL
         req.volume = vol_cents
         req.relativeStopLoss = int(round(stop_dist * 100000))
         req.relativeTakeProfit = int(round(tp_dist * 100000))
@@ -1039,4 +954,3 @@ class CTraderOpenAPIExecutor:
                 "open_iso": res.get("open_iso"),
             }
         return {"ok": False, "error": res.get("error", "Order timeout")}
-
