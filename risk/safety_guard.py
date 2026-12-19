@@ -1,11 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
-
 def ny_trading_day_str(dt_utc: Optional[datetime] = None) -> str:
     now = dt_utc or datetime.now(timezone.utc)
     return (now - timedelta(hours=17)).strftime("%Y-%m-%d")
-
 
 class AFISSafetyGuard:
     """
@@ -63,7 +61,6 @@ class AFISSafetyGuard:
             except Exception:
                 continue
         self.recent_entries = restored
-
     def sync_day(self, current_equity: float) -> None:
         today = ny_trading_day_str()
         if self.current_day != today:
