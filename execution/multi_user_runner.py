@@ -1,5 +1,4 @@
 import logging
-import math
 import os
 import threading
 import time
@@ -35,8 +34,6 @@ def _resolve_active_pairs(trade_pair: object) -> Tuple[str, ...]:
 class MultiUserCTraderRunner:
     """
     Concurrent, isolated multi-tenant execution manager for AFISBot.
-    Manages per-user CTraderOpenAPIExecutor instances, duplicate-account
-    guards, rate-limited handshakes, and automatic session cleanup.
     """
 
     def __init__(self, max_workers: int = MAX_CONCURRENT_USERS):
@@ -51,7 +48,6 @@ class MultiUserCTraderRunner:
         self.ctid_owner: Dict[str, str] = {}
         self._live_ticket_meta: Dict[int, dict] = {}
         self._learned_live_tickets: set = set()
-
     def _get_user_lock(self, username: str) -> threading.Lock:
         with self._pool_lock:
             if username not in self.user_locks:
@@ -73,19 +69,13 @@ class MultiUserCTraderRunner:
         if not cloud.client:
             return
         try:
-            cloud.client.table("afis_users").update(fields).eq(
-                "username", username
-            ).execute()
+            cloud.client.table("afis_users").update(fields).eq("username", username).execute()
         except Exception as e:
             logging.warning("Telemetry update warning [%s]: %s", username, e)
 
     def prune_inactive_users(self, active_usernames: set) -> None:
         with self._pool_lock:
-            stale_users = [
-                uname
-                for uname in self.executors
-                if uname not in active_usernames
-            ]
+            stale_users = [uname for uname in self.executors if uname not in active_usernames]
             for uname in stale_users:
                 ex = self.executors.pop(uname, None)
                 self.guards.pop(uname, None)
@@ -110,11 +100,9 @@ class MultiUserCTraderRunner:
             return True
         try:
             exp_dt = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
-            remaining = (exp_dt - datetime.now(timezone.utc)).total_seconds()
-            return remaining <= RENEW_WINDOW_SECONDS
+            return (exp_dt - datetime.now(timezone.utc)).total_seconds() <= RENEW_WINDOW_SECONDS
         except Exception:
             return True
-
     def _attempt_token_renewal(
         self,
         cloud: AFISCloudSync,
@@ -128,17 +116,13 @@ class MultiUserCTraderRunner:
 
         res = ex.refresh_access_token(rt, timeout=20.0)
         if not res.get("ok"):
-            logging.warning(
-                "Token refresh failed [%s]: %s", uname, res.get("error")
-            )
+            logging.warning("Token refresh failed [%s]: %s", uname, res.get("error"))
             return False
 
         new_at = res["access_token"].strip()
         new_rt = (res.get("refresh_token") or rt).strip()
         expires_in = int(res.get("expires_in") or 2628000)
-        new_exp = (
-            datetime.now(timezone.utc) + timedelta(seconds=expires_in)
-        ).isoformat()
+        new_exp = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat()
 
         u["ctrader_access_token"] = new_at
         u["ctrader_refresh_token"] = new_rt
@@ -159,11 +143,8 @@ class MultiUserCTraderRunner:
                 "ctrader_status_msg": "Token auto-renewed (30-day cycle)",
             },
         )
-        logging.info(
-            "Auto-renewed cTrader token [%s], valid until %s", uname, new_exp
-        )
+        logging.info("Auto-renewed cTrader token [%s], valid until %s", uname, new_exp)
         return True
-
     def _ensure_user_executor(
         self,
         cloud: AFISCloudSync,
@@ -182,13 +163,8 @@ class MultiUserCTraderRunner:
             existing_owner = self.ctid_owner.get(raw_acc_key)
             if existing_owner and existing_owner != uname:
                 self._update_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "REJECTED",
-                        "ctrader_status_msg": "Rejected (Account ID already active on another user)",
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
+                    cloud, uname,
+                    {"ctrader_status": "REJECTED", "ctrader_status_msg": "Rejected (Account ID already active on another user)", "ctrader_last_scan": datetime.now(timezone.utc).isoformat()},
                 )
                 return None
             old_ex = self.executors.get(uname)
@@ -201,30 +177,20 @@ class MultiUserCTraderRunner:
             old_ex = None
 
         if old_ex is not None:
-            if self._token_needs_renewal(u):
-                if self._attempt_token_renewal(cloud, u, old_ex):
-                    old_ex.disconnect()
-                    old_ex.start()
+            if self._token_needs_renewal(u) and self._attempt_token_renewal(cloud, u, old_ex):
+                old_ex.disconnect()
+                old_ex.start()
             if not old_ex.authenticated and not old_ex.start():
                 self._update_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "REJECTED",
-                        "ctrader_status_msg": f"Symbol sync failed ({old_ex.last_error or 'timeout'})",
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
+                    cloud, uname,
+                    {"ctrader_status": "REJECTED", "ctrader_status_msg": f"Symbol sync failed ({old_ex.last_error or 'timeout'})", "ctrader_last_scan": datetime.now(timezone.utc).isoformat()},
                 )
                 return None
             return old_ex
-
         self._pace_connection()
         ex = CTraderOpenAPIExecutor(
-            client_id=cid,
-            client_secret=csec,
-            access_token=tok,
-            account_id=int(raw_acc_key),
-            is_live=is_live,
+            client_id=cid, client_secret=csec, access_token=tok,
+            account_id=int(raw_acc_key), is_live=is_live,
         )
         if not tok or self._token_needs_renewal(u):
             self._attempt_token_renewal(cloud, u, ex)
@@ -236,11 +202,7 @@ class MultiUserCTraderRunner:
 
         if not val.get("ok"):
             ex.disconnect()
-            upd = {
-                "ctrader_status": "REJECTED",
-                "ctrader_status_msg": f"Rejected ({val.get('error')})",
-                "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-            }
+            upd = {"ctrader_status": "REJECTED", "ctrader_status_msg": f"Rejected ({val.get('error')})", "ctrader_last_scan": datetime.now(timezone.utc).isoformat()}
             if val.get("wipe_token"):
                 upd["ctrader_access_token"] = ""
                 upd["ctrader_refresh_token"] = ""
@@ -253,58 +215,35 @@ class MultiUserCTraderRunner:
             if owner_check and owner_check != uname:
                 ex.disconnect()
                 self._update_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "REJECTED",
-                        "ctrader_status_msg": "Rejected (Account ID already active on another user)",
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
+                    cloud, uname,
+                    {"ctrader_status": "REJECTED", "ctrader_status_msg": "Rejected (Account ID already active on another user)", "ctrader_last_scan": datetime.now(timezone.utc).isoformat()},
                 )
                 return None
             self.ctid_owner[resolved_key] = uname
 
         if val.get("id_note") == "broker_login_given":
-            self._update_telemetry(
-                cloud, uname, {"ctrader_account_id": resolved_key}
-            )
+            self._update_telemetry(cloud, uname, {"ctrader_account_id": resolved_key})
 
         ex._cred_sig = (cid, csec, ex.access_token.strip(), is_live)
         with self._pool_lock:
             self.executors[uname] = ex
-            self.guards[uname] = AFISSafetyGuard(
-                risk_per_trade_pct=min(2.0, max(0.0, float(user_cfg["risk_per_trade_pct"]))),
-                daily_loss_limit_pct=min(10.0, max(0.0, float(user_cfg.get("daily_loss_limit_pct", 0.0)))),
-            )
+            self.guards[uname] = AFISSafetyGuard(risk_policy=user_cfg)
             persisted_guard = cloud.load_risk_state(uname) if cloud else None
             self.guards[uname].restore_state(persisted_guard)
 
         if not ex.start():
             self._update_telemetry(
-                cloud,
-                uname,
-                {
-                    "ctrader_status": "REJECTED",
-                    "ctrader_status_msg": f"Symbol sync failed ({ex.last_error or 'timeout'})",
-                    "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                },
+                cloud, uname,
+                {"ctrader_status": "REJECTED", "ctrader_status_msg": f"Symbol sync failed ({ex.last_error or 'timeout'})", "ctrader_last_scan": datetime.now(timezone.utc).isoformat()},
             )
             return None
 
         self._update_telemetry(
-            cloud,
-            uname,
-            {
-                "ctrader_status": "CONNECTED",
-                "ctrader_status_msg": f"Connected • cTID {resolved_key}",
-                "ctrader_equity": round(float(ex.equity), 2),
-                        "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")),
-                "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-            },
+            cloud, uname,
+            {"ctrader_status": "CONNECTED", "ctrader_status_msg": f"Connected • cTID {resolved_key}", "ctrader_equity": round(float(ex.equity), 2), "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")), "ctrader_last_scan": datetime.now(timezone.utc).isoformat()},
         )
         logging.info("Connected ctid=%s [%s]", resolved_key, uname)
         return ex
-
     @staticmethod
     def _sync_user_deal_timestamps(
         cloud: AFISCloudSync, uname: str, ex: CTraderOpenAPIExecutor
@@ -333,7 +272,6 @@ class MultiUserCTraderRunner:
                 d_info = deals.get(t_id)
                 if not d_info:
                     continue
-                # created_at/entry_time remain immutable; only a confirmed close populates exit_time.
                 real_iso = d_info.get("close_iso")
                 upd_fields = {}
                 if real_iso and str(r.get("exit_time") or "")[:19] != real_iso[:19]:
@@ -341,63 +279,37 @@ class MultiUserCTraderRunner:
                 if d_info.get("pnl") is not None and r.get("pnl") is None:
                     net_p = float(d_info["pnl"])
                     upd_fields["pnl"] = net_p
-                    upd_fields["status"] = (
-                        "WIN" if net_p > 0 else ("LOSS" if net_p < 0 else "BE")
-                    )
+                    upd_fields["status"] = "WIN" if net_p > 0 else ("LOSS" if net_p < 0 else "BE")
                 if upd_fields:
-                    cloud.client.table("afis_trades").update(upd_fields).eq(
-                        "id", r["id"]
-                    ).execute()
+                    cloud.client.table("afis_trades").update(upd_fields).eq("id", r["id"]).execute()
         except Exception as sync_ts_err:
-            logging.warning(
-                "Deal timestamp sync warning [%s]: %s", uname, sync_ts_err
-            )
+            logging.warning("Deal timestamp sync warning [%s]: %s", uname, sync_ts_err)
 
     def _record_closed_live_trades(
         self, ai_shadow: AFISShadowClassifier, pnl_map: dict
     ) -> None:
-        """Feeds real entry features of newly closed live cTrader positions into AI memory."""
         if not pnl_map or not hasattr(ai_shadow, "observe_closed_trade"):
             return
         updated = False
         with self._pool_lock:
             for raw_tid, net_pnl in pnl_map.items():
                 tid = int(raw_tid)
-                if (
-                    tid in self._learned_live_tickets
-                    or tid not in self._live_ticket_meta
-                ):
+                if tid in self._learned_live_tickets or tid not in self._live_ticket_meta:
                     continue
                 meta = self._live_ticket_meta.pop(tid)
                 self._learned_live_tickets.add(tid)
-                res_lbl = (
-                    "TP"
-                    if float(net_pnl) > 0
-                    else ("SL" if float(net_pnl) < 0 else "BE")
-                )
+                res_lbl = "TP" if float(net_pnl) > 0 else ("SL" if float(net_pnl) < 0 else "BE")
                 ai_shadow.observe_closed_trade(
-                    symbol=meta["symbol"],
-                    direction=meta["direction"],
-                    entry_time=meta["entry_time"],
-                    entry=meta["entry"],
-                    sl=meta["sl"],
-                    tp=meta["tp"],
-                    rr=meta["rr"],
-                    pnl=float(net_pnl),
-                    result=res_lbl,
-                    features=meta.get("features"),
-                    setup_model=meta.get("setup_model", ""),
-                    username=meta.get("username", ""),
-                    ticket=tid,
-                    setup_event_id=meta.get("setup_event_id", ""),
+                    symbol=meta["symbol"], direction=meta["direction"], entry_time=meta["entry_time"],
+                    entry=meta["entry"], sl=meta["sl"], tp=meta["tp"], rr=meta["rr"],
+                    pnl=float(net_pnl), result=res_lbl, features=meta.get("features"),
+                    setup_model=meta.get("setup_model", ""), username=meta.get("username", ""),
+                    ticket=tid, setup_event_id=meta.get("setup_event_id", ""),
                 )
                 updated = True
         if updated and hasattr(ai_shadow, "_fit_from_records"):
-            ai_shadow._fit_from_records(
-                ai_shadow._snapshot_memory()
-            )
+            ai_shadow._fit_from_records(ai_shadow._snapshot_memory())
             ai_shadow._save_local_backup()
-
     def _process_single_user(
         self,
         cloud: AFISCloudSync,
@@ -418,13 +330,9 @@ class MultiUserCTraderRunner:
         try:
             is_own = bool(u.get("is_owner", False))
             user_cfg = extract_inline_user_settings(u)
-            chat_id = str(
-                u.get("telegram_chat_id") or (admin_chat if is_own else "")
-            ).strip()
+            chat_id = str(u.get("telegram_chat_id") or (admin_chat if is_own else "")).strip()
             is_live = bool(u.get("ctrader_is_live", False))
-            active_pairs = _resolve_active_pairs(
-                u.get("trade_pair") or user_cfg.get("trade_pair")
-            )
+            active_pairs = _resolve_active_pairs(user_cfg.get("trade_pair"))
 
             ex = self._ensure_user_executor(cloud, u, user_cfg)
             if not ex:
@@ -434,29 +342,15 @@ class MultiUserCTraderRunner:
 
             if weekend:
                 self._update_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "CONNECTED",
-                        "ctrader_status_msg": "Market Closed (Weekend) — no trades placed until Sunday 21:00 UTC",
-                        "ctrader_equity": round(float(ex.equity), 2),
-                        "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")),
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
+                    cloud, uname,
+                    {"ctrader_status": "CONNECTED", "ctrader_status_msg": "Market Closed (Weekend) — no trades placed until Sunday 21:00 UTC", "ctrader_equity": round(float(ex.equity), 2), "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")), "ctrader_last_scan": datetime.now(timezone.utc).isoformat()},
                 )
                 return open_tickets, pnl_map
 
             if not user_cfg.get("bot_running", True):
                 self._update_telemetry(
-                    cloud,
-                    uname,
-                    {
-                        "ctrader_status": "CONNECTED",
-                        "ctrader_status_msg": "Engine Paused — tap Start Engine to resume trade execution",
-                        "ctrader_equity": round(float(ex.equity), 2),
-                        "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")),
-                        "ctrader_last_scan": datetime.now(timezone.utc).isoformat(),
-                    },
+                    cloud, uname,
+                    {"ctrader_status": "CONNECTED", "ctrader_status_msg": "Engine Paused — tap Start Engine to resume trade execution", "ctrader_equity": round(float(ex.equity), 2), "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")), "ctrader_last_scan": datetime.now(timezone.utc).isoformat()},
                 )
                 return open_tickets, pnl_map
 
@@ -464,28 +358,29 @@ class MultiUserCTraderRunner:
                 return open_tickets, pnl_map
 
             guard = self.guards[uname]
-            guard.risk_per_trade_pct = min(2.0, max(0.0, float(user_cfg["risk_per_trade_pct"])))
-            guard.max_daily_trades = max(0, min(5, int(user_cfg["max_daily_trades"])))
-            guard.max_open_trades = max(0, min(5, int(user_cfg["max_open_trades"])))
-            guard.daily_loss_limit_pct = min(10.0, max(0.0, float(user_cfg["daily_loss_limit_pct"])))
-            min_rr_val = float(user_cfg["min_rr"]) or 2.0
+            guard.policy = user_cfg
+            guard.risk_per_trade_pct = user_cfg.get("risk_per_trade_pct")
+            guard.max_daily_trades = user_cfg.get("max_daily_trades")
+            guard.max_open_trades = user_cfg.get("max_open_trades")
+            guard.daily_loss_limit_pct = user_cfg.get("daily_loss_limit_pct")
+            guard.fvg_cooldown_minutes = user_cfg.get("fvg_cooldown_minutes")
+            use_be = bool(user_cfg.get("use_be", False))
             ex.refresh_account_and_positions()
             time.sleep(1.0)
-            # Re-evaluate daily drawdown every worker cycle, including floating PnL,
-            # not only when a new setup happens to reach the order verifier.
-            if ex.equity > 0 and guard.daily_loss_limit_pct > 0:
+            if ex.equity > 0 and guard.daily_loss_limit_pct is not None and float(guard.daily_loss_limit_pct) > 0:
                 guard.check_daily_drawdown(ex.equity)
                 if not cloud.save_risk_state(uname, guard.export_state()):
                     logging.critical("Daily risk state persistence unavailable [%s]; new trades will be blocked", uname)
             pnl_map.update(ex.closed_pnl_by_position)
             self._record_closed_live_trades(ai_shadow, pnl_map)
+
+            verifier = LiveExecutionVerifier(executor=ex, guard=guard, cloud=cloud)
             for pos in ex.open_positions:
                 if pos.get("ticket"):
                     open_tickets.add(int(pos["ticket"]))
+                if use_be:
+                    verifier.maybe_move_position_to_be(pos, use_be=True)
 
-            verifier = LiveExecutionVerifier(
-                executor=ex, guard=guard, cloud=cloud
-            )
             pair_notes = []
             for symbol in active_pairs:
                 m5 = ex.get_ohlcv(symbol, ProtoOATrendbarPeriod.M5, 250)
@@ -496,29 +391,16 @@ class MultiUserCTraderRunner:
                 ai_prob = 0.0
                 feat_arr = None
                 stage_txt = "Syncing broker candles"
-                has_full_bars = all(
-                    df is not None and len(df) >= 210
-                    for df in (m5, m15, h1, h4)
-                )
+                has_full_bars = all(df is not None and len(df) >= 210 for df in (m5, m15, h1, h4))
                 if has_full_bars:
-                    ev = evaluate_alms_setup(
-                        m5, m15, h1, h4, min_rr=min_rr_val, symbol=symbol
-                    )
+                    ev = evaluate_alms_setup(m5, m15, h1, h4, symbol=symbol, risk_policy=user_cfg)
                     sig = ev.get("signal")
                     stage_txt = ev.get("stage", "Scanning")
                     if sig:
-                        feat_arr = ai_shadow.extract_features(
-                            m15, h1, h4, sig["rr"], direction=sig["direction"], setup_context=sig
-                        )
+                        feat_arr = ai_shadow.extract_features(m15, h1, h4, sig["rr"], direction=sig["direction"], setup_context=sig)
                         ai_prob = float(
-                            ai_shadow.score_setup(
-                                m15, h1, h4, sig["rr"],
-                                symbol=symbol, direction=sig["direction"], setup_context=sig,
-                            ).get("ai_win_prob", 0.0)
+                            ai_shadow.score_setup(m15, h1, h4, sig["rr"], symbol=symbol, direction=sig["direction"], setup_context=sig).get("ai_win_prob", 0.0)
                         )
-
-                # Public-feed alerts are informational only. A trade is allowed only when
-                # this account's own broker candles independently produce the setup.
 
                 if not sig:
                     pair_notes.append(f"{symbol}: {stage_txt}")
@@ -529,7 +411,6 @@ class MultiUserCTraderRunner:
                     pair_notes.append(f"{symbol} skipped: {ai_reason}")
                     logging.warning("AI blocked [%s] %s: %s", uname, symbol, ai_reason)
                     continue
-
                 exec_res = verifier.execute_verified_order(
                     symbol=symbol,
                     direction=sig["direction"],
@@ -537,7 +418,7 @@ class MultiUserCTraderRunner:
                     take_profit=sig["tp"],
                     risk_pct=guard.risk_per_trade_pct,
                     username=uname,
-                    rr_ratio=sig["rr"],
+                    rr_ratio=user_cfg.get("min_rr"),
                     ai_win_prob=ai_prob,
                     intended_entry=float(sig["entry"]),
                     features=[float(v) for v in feat_arr.flatten()] if feat_arr is not None else None,
@@ -557,15 +438,14 @@ class MultiUserCTraderRunner:
                 with self._pool_lock:
                     self._live_ticket_meta[tid] = {"symbol": symbol, "direction": sig["direction"], "entry_time": exec_res.get("open_iso") or datetime.now(timezone.utc).isoformat(), "entry": exec_res["entry"], "sl": exec_res["sl"], "tp": exec_res["tp"], "rr": sig["rr"], "setup_model": sig.get("setup_model", ""), "setup_event_id": sig.get("setup_event_id", ""), "username": uname, "features": [float(v) for v in feat_arr.flatten()] if feat_arr is not None else None}
 
-                pair_notes.append(f"{symbol}: Placed #{tid} (1:{int(sig['rr'])})")
+                pair_notes.append(f"{symbol}: Placed #{tid} (1:{sig['rr']:.2f})")
                 open_tickets.add(tid)
                 if chat_id:
                     send_telegram_signal(symbol=symbol, direction=sig["direction"], entry=exec_res["entry"], sl=exec_res["sl"], tp=exec_res["tp"], rr=sig["rr"], lots=exec_res["lots"], ai_prob=ai_prob, username=uname, is_live=is_live, chat_id=chat_id)
 
             pair_label = " & ".join(active_pairs)
             status_line = " | ".join(pair_notes) if pair_notes else f"Connected • Scanning {pair_label}"
-            self._update_telemetry(cloud, uname, {"ctrader_status": "CONNECTED", "ctrader_status_msg": status_line, "ctrader_equity": round(float(ex.equity), 2),
-                        "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")), "ctrader_last_scan": datetime.now(timezone.utc).isoformat()})
+            self._update_telemetry(cloud, uname, {"ctrader_status": "CONNECTED", "ctrader_status_msg": status_line, "ctrader_equity": round(float(ex.equity), 2), "ctrader_equity_source": str(getattr(ex, "equity_source", "unknown")), "ctrader_last_scan": datetime.now(timezone.utc).isoformat()})
         except Exception as user_err:
             logging.error("User worker error [%s]: %s", uname, user_err)
         finally:
